@@ -291,7 +291,8 @@ class Tensor2LighterBatchDotProductFuzzTest {
     }
 
     private static List<GemmKernel> kernelsFor(BatchDotProductFuzzCases.Case c, DType a, DType b, DType result) {
-        List<GemmKernel> kernels = new java.util.ArrayList<>(List.of(GemmKernel.BATCH, GemmKernel.ROW));
+        List<GemmKernel> kernels = new java.util.ArrayList<>(List.of(
+                GemmKernel.BATCH, GemmKernel.ROW, GemmKernel.TILED));
         boolean dense = (a == DType.F32 && (b == DType.F32 || b == DType.BF16 || b == DType.I8))
                 || (a == DType.BF16 && (b == DType.BF16 || b == DType.Q4));
         boolean aligned = b != DType.I8 && b != DType.Q4
@@ -309,7 +310,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
 
     private static BatchDotProduct operation(BatchDotProductFuzzCases.Case c, TensorRef result, TensorRef a,
             TensorRef b, GemmKernel kernel) {
-        return new BatchDotProduct()
+        BatchDotProduct operation = new BatchDotProduct()
                 .result(result)
                 .a(a)
                 .b(b)
@@ -321,6 +322,9 @@ class Tensor2LighterBatchDotProductFuzzTest {
                 .bRowOffset(c.bRowOffset())
                 .rowChunkSize(c.rowChunkSize())
                 .kernel(kernel);
+        return kernel == GemmKernel.TILED
+                ? operation.threading(Threading.PROVIDER).tileSize(7)
+                : operation;
     }
 
     private static Lighter naiveOnly() {

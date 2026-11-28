@@ -4,5 +4,6 @@ package io.teknek.reckoning.tensor2;
 public enum GemmKernel {
     BATCH,
     ROW,
-    CHUNK
+    CHUNK,
+    TILED
 }

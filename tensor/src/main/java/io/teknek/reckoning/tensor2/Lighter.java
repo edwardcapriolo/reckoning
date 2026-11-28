@@ -19,6 +19,7 @@ import java.nio.ByteBuffer;
 import java.lang.foreign.MemorySegment;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.function.Consumer;
 
 public class Lighter {
@@ -745,6 +746,25 @@ public class Lighter {
         Preconditions.checkArgument(operation.resultRowOffset() >= 0
                 && operation.resultRowOffset() + operation.bRowOffset() + operation.rowChunkSize()
                 <= result.shape().last(), "Result row offset is out of bounds");
+
+        if (operation.kernel() == GemmKernel.TILED) {
+            Preconditions.checkArgument(operation.threading() == Threading.PROVIDER,
+                    "TILED batch dot products require PROVIDER threading");
+            if (operation.rowChunkSize() == 0) return;
+            GemmKernel tileKernel = a.dType() == DType.BF16 && b.dType() == DType.BF16
+                    ? GemmKernel.ROW : GemmKernel.BATCH;
+            int tileSize = operation.tileSize();
+            int tileCount = (operation.rowChunkSize() + tileSize - 1) / tileSize;
+            ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[tileCount];
+            for (int tile = 0; tile < tileCount; tile++) {
+                int tileStart = operation.bRowOffset() + tile * tileSize;
+                int tileRows = Math.min(tileSize, operation.rowChunkSize() - tile * tileSize);
+                BatchDotProduct tileOperation = operation.withRowRange(tileStart, tileRows, tileKernel);
+                tasks[tile] = providerPool.submit(() -> batchDotProduct(tileOperation, tags));
+            }
+            for (ForkJoinTask<?> task : tasks) task.join();
+            return;
+        }
 
         for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
             Map<String, String> metricTags = new HashMap<>(tags);

@@ -368,7 +368,8 @@ tensor2_status tensor2_dot_product_rows_bf16_bf16(
                 weight_row < weight_row_start + weight_row_count; weight_row++) {
             const uint16_t *b = weights + weight_row * weight_stride + weight_start;
             float value = tensor2_dot_bf16_bf16(a, b, input_length);
-            int output = result_row * result_stride + result_column_start + weight_row;
+            int output = result_row * result_stride + result_column_start
+                    + (weight_row - weight_row_start);
             if (result_bf16) {
                 ((uint16_t *) result)[output] = tensor2_f32_to_bf16(value);
             } else {

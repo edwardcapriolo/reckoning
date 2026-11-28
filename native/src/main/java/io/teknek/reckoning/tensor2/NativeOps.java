@@ -118,12 +118,12 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
                     baseSegment(result), inputBase, baseSegment(b), resultBf16,
                     (int) result.shape().first(), operation.aColumnOffset(), operation.bColumnOffset(),
                     operation.columnLength(), operation.bRowOffset(), operation.rowChunkSize(),
-                    operation.resultRowOffset(), result.stride(), a.stride(), b.stride())
+                    operation.resultRowOffset() + operation.bRowOffset(), result.stride(), a.stride(), b.stride())
                     : Tensor2Native.tensor2_dot_product_rows_bf16_bf16(
                     baseSegment(result), inputBase, baseSegment(b), resultBf16,
                     (int) result.shape().first(), operation.aColumnOffset(), operation.bColumnOffset(),
                     operation.columnLength(), operation.bRowOffset(), operation.rowChunkSize(),
-                    operation.resultRowOffset(), result.stride(), a.stride(), b.stride());
+                    operation.resultRowOffset() + operation.bRowOffset(), result.stride(), a.stride(), b.stride());
             return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
         }
         if (operation.kernel() == GemmKernel.CHUNK && ((a.dType() == DType.F32
@@ -419,6 +419,15 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
                         (int) output.shape().first(), inputColumnStart, weightColumnStart, columnLength,
                         weightRowStart, weightRowCount, outputColumnStart, output.stride(), input.stride(),
                         weights.stride());
+                return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+            }
+            if (input.dType() == DType.BF16 && weights.dType() == DType.BF16
+                    && (output.dType() == DType.F32 || output.dType() == DType.BF16)) {
+                int status = Tensor2Native.tensor2_dot_product_rows_bf16_bf16(
+                        baseSegment(output), baseSegment(input), baseSegment(weights),
+                        output.dType() == DType.BF16 ? 1 : 0, (int) output.shape().first(), inputColumnStart,
+                        weightColumnStart, columnLength, weightRowStart, weightRowCount, outputColumnStart,
+                        output.stride(), input.stride(), weights.stride());
                 return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
             }
             if (input.dType() == DType.F32 && weights.dType() == DType.Q4 && output.dType() == DType.F32) {

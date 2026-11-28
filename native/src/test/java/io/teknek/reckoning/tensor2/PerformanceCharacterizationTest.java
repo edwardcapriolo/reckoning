@@ -25,17 +25,19 @@ import java.util.stream.Stream;
 class PerformanceCharacterizationTest {
     private static final int WARMUPS = 2;
     private static final int REPETITIONS = 8;
+    private static final int TILE_SIZE = 256;
 
-    @ParameterizedTest(name = "{0} {1}")
+    @ParameterizedTest(name = "{0} {1} {2} {3}")
     @MethodSource("modelCases")
-    void modelSizedProjection(ModelCase model, OperandMode mode) {
-        GemmKernel kernel = requestedKernel();
+    void modelSizedProjection(ModelCase model, OperandMode mode, GemmKernel kernel,
+            TensorProviderKind provider) {
         Threading threading = requestedThreading();
         Assumptions.assumeTrue(mode != OperandMode.F32_F32 || kernel != GemmKernel.CHUNK,
                 "CHUNK is currently implemented only for Q4 projections");
+        Assumptions.assumeTrue(provider != TensorProviderKind.SIMD || NativeOps.isAvailable(),
+                "SIMD provider is not available");
 
         MetricRegistry metrics = new MetricRegistry();
-        TensorProviderKind provider = requestedProvider();
         NativeOps nativeOps = provider == TensorProviderKind.SIMD ? new NativeOps() : null;
         try {
             TensorOps operations = provider == TensorProviderKind.SIMD ? nativeOps : new PanamaOps();
@@ -62,8 +64,8 @@ class PerformanceCharacterizationTest {
                 fill(denseWeights, model.seed() + 17);
                 Lighter quantizer = new Lighter(new MetricRegistry(),
                         Map.of(TensorProviderKind.PANAMA, new PanamaOps()));
-                try (TensorRef input = quantizer.reshape(denseInput, DType.I8);
-                     TensorRef weights = quantizer.reshape(denseWeights, DType.Q4);
+                try (TensorRef input = quantizer.reshape(denseInput, mode.inputType());
+                     TensorRef weights = quantizer.reshape(denseWeights, mode.weightType());
                      TensorRef output = lighter.allocate(DType.F32,
                              TensorShape.of(model.rows(), model.outputColumns()))) {
                     characterize(lighter, output, input, weights, model, mode, provider, kernel, threading);
@@ -97,12 +99,14 @@ class PerformanceCharacterizationTest {
 
     private static void execute(Lighter lighter, TensorRef output, TensorRef input, TensorRef weights,
             ModelCase model, GemmKernel kernel, Threading threading) {
-        if (kernel == GemmKernel.BATCH) {
-            lighter.batchDotProduct(new BatchDotProduct()
+        if (kernel != GemmKernel.ROW) {
+            BatchDotProduct operation = new BatchDotProduct()
                     .result(output).a(input).b(weights)
                     .aColumnOffset(0).bColumnOffset(0).columnLength(model.inputColumns())
                     .resultRowOffset(0).bRowOffset(0).rowChunkSize(model.outputColumns())
-                    .kernel(kernel).threading(threading));
+                    .kernel(kernel).threading(threading);
+            if (kernel == GemmKernel.TILED) operation.tileSize(TILE_SIZE);
+            lighter.batchDotProduct(operation);
         } else {
             lighter.dotProductRows(output, input, weights, 0, 0, model.inputColumns(),
                     0, model.outputColumns(), 0);
@@ -129,7 +133,9 @@ class PerformanceCharacterizationTest {
                 model("qwen4b", "query", 2560, 4096, 31),
                 model("qwen4b", "key_value", 2560, 1024, 37))
                 .flatMap(model -> Stream.of(OperandMode.values())
-                        .map(mode -> Arguments.of(model, mode)));
+                        .flatMap(mode -> Stream.of(GemmKernel.values())
+                                .flatMap(kernel -> Stream.of(TensorProviderKind.PANAMA, TensorProviderKind.SIMD)
+                                        .map(provider -> Arguments.of(model, mode, kernel, provider)))));
     }
 
     private static ModelCase model(String model, String projection, int inputColumns, int outputColumns,
@@ -137,21 +143,32 @@ class PerformanceCharacterizationTest {
         return new ModelCase(model, projection, 1, inputColumns, outputColumns, seed);
     }
 
-    private static GemmKernel requestedKernel() {
-        return GemmKernel.ROW;
-    }
-
     private static Threading requestedThreading() {
         return Threading.PROVIDER;
     }
 
-    private static TensorProviderKind requestedProvider() {
-        return TensorProviderKind.PANAMA;
-    }
-
     private enum OperandMode {
-        F32_F32,
-        I8_Q4
+        F32_F32(DType.F32, DType.F32),
+        F32_BF16(DType.F32, DType.BF16),
+        BF16_BF16(DType.BF16, DType.BF16),
+        F32_Q4(DType.F32, DType.Q4),
+        I8_Q4(DType.I8, DType.Q4);
+
+        private final DType inputType;
+        private final DType weightType;
+
+        OperandMode(DType inputType, DType weightType) {
+            this.inputType = inputType;
+            this.weightType = weightType;
+        }
+
+        DType inputType() {
+            return inputType;
+        }
+
+        DType weightType() {
+            return weightType;
+        }
     }
 
     private record ModelCase(String model, String projection, int rows, int inputColumns, int outputColumns,

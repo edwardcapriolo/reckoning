@@ -3,6 +3,7 @@ package io.teknek.reckoning.tensor2;
 import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor.TensorShape;
+import io.teknek.reckoning.tensor.operations.tensor2native.Tensor2Native;
 import io.teknek.reckoning.tensor.impl.FloatBufferTensor;
 import io.teknek.reckoning.tensor.impl.Q4ByteBufferTensor;
 import io.teknek.reckoning.tensor.impl.Q8ByteBufferTensor;
@@ -60,6 +61,94 @@ class Tensor2LighterDotProductRowsFuzzTest {
                     c.inputLength, c.weightRowStart, c.weightRowCount, c.outputColumnStart, kernel,
                     Threading.PROVIDER);
             assertEqual(c, expectedOutput, actualOutput, 0.01f);
+        }
+    }
+
+    @ParameterizedTest(name = "{0} {1} {2}")
+    @MethodSource("mixedBf16Cases")
+    void mixedBf16DotProductRowsMatchesNaive(MixedCase c, Candidate candidate, GemmKernel kernel) {
+        Lighter expected = naiveOnly();
+        Lighter actual = candidate.lighter();
+        try (TensorRef expectedInput = expected.allocate(c.inputType(), TensorShape.of(c.rows(), c.inputColumns()));
+             TensorRef expectedWeights = expected.allocate(c.weightType(),
+                     TensorShape.of(c.weightRows(), c.weightColumns()));
+             TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(c.rows(), c.outputColumns()));
+             TensorRef actualInput = actual.allocate(c.inputType(), TensorShape.of(c.rows(), c.inputColumns()));
+             TensorRef actualWeights = actual.allocate(c.weightType(), TensorShape.of(c.weightRows(), c.weightColumns()));
+             TensorRef actualOutput = actual.allocate(DType.F32, TensorShape.of(c.rows(), c.outputColumns()))) {
+            fill(expectedInput, c.seed());
+            fill(expectedWeights, c.seed() + 17);
+            fill(actualInput, c.seed());
+            fill(actualWeights, c.seed() + 17);
+            expected.dotProductRows(expectedOutput, expectedInput, expectedWeights, c.inputStart(), c.inputLength(),
+                    c.weightRowStart(), c.weightRowCount(), c.outputColumnStart());
+            actual.dotProductRows(actualOutput, actualInput, actualWeights, c.inputStart(), c.inputStart(),
+                    c.inputLength(), c.weightRowStart(), c.weightRowCount(), c.outputColumnStart(), kernel,
+                    Threading.PROVIDER);
+            assertEquals(c.outputColumns(), actualOutput.shape().last());
+            for (int row = 0; row < c.rows(); row++) {
+                for (int column = 0; column < c.outputColumns(); column++) {
+                    assertEquals(expectedOutput.get(row, column), actualOutput.get(row, column), 0.08f,
+                            c + " row=" + row + " column=" + column);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "minimal BF16/BF16 {0} {1}")
+    @MethodSource("minimalBf16Candidates")
+    void minimalBf16Bf16OffsetCase(Candidate candidate, GemmKernel kernel) {
+        Lighter expected = naiveOnly();
+        Lighter actual = candidate.lighter();
+        try (TensorRef expectedInput = expected.allocate(DType.BF16, TensorShape.of(1, 8));
+             TensorRef expectedWeights = expected.allocate(DType.BF16, TensorShape.of(2, 8));
+             TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(1, 1));
+             TensorRef actualInput = actual.allocate(DType.BF16, TensorShape.of(1, 8));
+             TensorRef actualWeights = actual.allocate(DType.BF16, TensorShape.of(2, 8));
+             TensorRef actualOutput = actual.allocate(DType.F32, TensorShape.of(1, 1))) {
+            fill(expectedInput, 101);
+            fill(expectedWeights, 202);
+            fill(actualInput, 101);
+            fill(actualWeights, 202);
+            expected.dotProductRows(expectedOutput, expectedInput, expectedWeights, 3, 1, 1, 1, 0);
+            actual.dotProductRows(actualOutput, actualInput, actualWeights, 3, 3, 1, 1, 1, 0,
+                    kernel, Threading.PROVIDER);
+            if ("SIMD".equals(candidate.name()) && kernel == GemmKernel.ROW) {
+                actualOutput.memorySegment().fill((byte) 0);
+                int status = Tensor2Native.tensor2_dot_product_rows_bf16_bf16_pool(
+                        actualOutput.memorySegment(), actualInput.memorySegment(), actualWeights.memorySegment(),
+                        0, 1, 3, 3, 1, 1, 1, 0,
+                        actualOutput.stride(), actualInput.stride(), actualWeights.stride());
+                assertEquals(Tensor2Native.TENSOR2_OK(), status);
+                assertEquals(expectedOutput.get(0, 0), actualOutput.get(0, 0), 0.08f,
+                        "direct FFM binding");
+            }
+            assertEquals(expectedOutput.get(0, 0), actualOutput.get(0, 0), 0.08f,
+                    candidate.name() + " kernel=" + kernel);
+        }
+    }
+
+    @ParameterizedTest(name = "strict minimal BF16/BF16 {0} {1}")
+    @MethodSource("strictMinimalBf16Candidates")
+    void strictMinimalBf16Bf16OffsetCase(ProviderCandidate candidate, GemmKernel kernel) {
+        MetricRegistry metrics = new MetricRegistry();
+        Lighter expected = naiveOnly();
+        Lighter actual = new Lighter(metrics, Map.of(candidate.kind(), candidate.operations().get()));
+        try (TensorRef expectedInput = expected.allocate(DType.BF16, TensorShape.of(1, 8));
+             TensorRef expectedWeights = expected.allocate(DType.BF16, TensorShape.of(2, 8));
+             TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(1, 1));
+             TensorRef actualInput = actual.allocate(DType.BF16, TensorShape.of(1, 8));
+             TensorRef actualWeights = actual.allocate(DType.BF16, TensorShape.of(2, 8));
+             TensorRef actualOutput = actual.allocate(DType.F32, TensorShape.of(1, 1))) {
+            fill(expectedInput, 101);
+            fill(expectedWeights, 202);
+            fill(actualInput, 101);
+            fill(actualWeights, 202);
+            expected.dotProductRows(expectedOutput, expectedInput, expectedWeights, 3, 1, 1, 1, 0);
+            actual.dotProductRows(actualOutput, actualInput, actualWeights, 3, 3, 1, 1, 1, 0,
+                    kernel, Threading.PROVIDER);
+            assertEquals(expectedOutput.get(0, 0), actualOutput.get(0, 0), 0.08f,
+                    candidate.name() + " kernel=" + kernel);
         }
     }
 
@@ -450,6 +539,42 @@ class Tensor2LighterDotProductRowsFuzzTest {
                 .stream().map(kernel -> Arguments.of(c, candidate, kernel))));
     }
 
+    static Stream<Arguments> mixedBf16Cases() {
+        List<MixedCase> cases = new ArrayList<>();
+        int id = 0;
+        for (DType inputType : List.of(DType.F32, DType.BF16)) {
+            for (int rows : new int[] {1, 2, 5}) {
+                for (int length : new int[] {1, 7, 32, 33, 64, 127, 128}) {
+                    cases.add(new MixedCase(inputType + "_bf16_" + id, inputType, DType.BF16, rows,
+                            3, 3 + length, 3 + length, id % 5, 1 + id % 29, id % 7, length, id++));
+                }
+            }
+        }
+        return candidates().filter(Candidate::enabled).flatMap(candidate -> cases.stream()
+                .flatMap(c -> kernelsFor(c.inputType(), c.weightType(), DType.F32,
+                                c.inputStart(), c.inputStart(), c.inputLength())
+                        .stream().filter(kernel -> supports(candidate, kernel))
+                        .map(kernel -> Arguments.of(c, candidate, kernel))));
+    }
+
+    static Stream<Arguments> minimalBf16Candidates() {
+        return candidates().filter(Candidate::enabled)
+                .flatMap(candidate -> Stream.of(GemmKernel.BATCH, GemmKernel.ROW, GemmKernel.CHUNK)
+                        .filter(kernel -> supports(candidate, kernel))
+                        .map(kernel -> Arguments.of(candidate, kernel)));
+    }
+
+    static Stream<Arguments> strictMinimalBf16Candidates() {
+        return Stream.of(
+                new ProviderCandidate("PANAMA", true, TensorProviderKind.PANAMA, PanamaOps::new),
+                new ProviderCandidate("SIMD", NativeOps.isAvailable(), TensorProviderKind.SIMD, NativeOps::new))
+                .filter(ProviderCandidate::enabled)
+                .flatMap(candidate -> Stream.of(GemmKernel.BATCH, GemmKernel.ROW, GemmKernel.CHUNK)
+                        .filter(kernel -> supports(new Candidate(candidate.name(), true, () ->
+                                new Lighter(new MetricRegistry(), Map.of(candidate.kind(), candidate.operations().get()))), kernel))
+                        .map(kernel -> Arguments.of(candidate, kernel)));
+    }
+
     static Stream<Arguments> q4Cases() {
         List<Case> cases = new ArrayList<>();
         int id = 0;
@@ -657,6 +782,25 @@ class Tensor2LighterDotProductRowsFuzzTest {
             return name + "[rows=" + rows + ", inputStart=" + inputStart() + ", inputLength=" + inputLength
                     + ", weightRowStart=" + weightRowStart + ", weightRowCount=" + weightRowCount
                     + ", outputColumnStart=" + outputColumnStart + "]";
+        }
+    }
+
+    private record MixedCase(String name, DType inputType, DType weightType, int rows, int inputStart,
+            int inputColumns, int weightColumns, int weightRowStart, int weightRowCount, int outputColumnStart,
+            int inputLength, int seed) {
+        int weightRows() {
+            return weightRowStart + weightRowCount;
+        }
+
+        int outputColumns() {
+            return outputColumnStart + weightRowCount + 2;
+        }
+
+        @Override
+        public String toString() {
+            return name + "[input=" + inputType + ", weight=" + weightType + ", rows=" + rows
+                    + ", inputStart=" + inputStart + ", inputLength=" + inputLength
+                    + ", weightRows=" + weightRowCount + "]";
         }
     }
 
