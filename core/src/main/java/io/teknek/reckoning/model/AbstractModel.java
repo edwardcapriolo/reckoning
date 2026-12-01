@@ -1080,6 +1080,14 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         return DefaultCausalLanguageModel.local(this).generate(sessionId, promptContext, generatorParameters, eventFired);
     }
 
+    /** Runs the side-by-side direct token stream loop without adapting the legacy callback API. */
+    @Override
+    public GenerationStream generateStream(UUID sessionId, PromptContext promptContext,
+            GeneratorParameters generatorParameters) {
+        return new GenerationEngineRef().generateStream(this, new LocalGenerationBackend(this), sessionId,
+                promptContext, generatorParameters);
+    }
+
     /**
      * Runs the standard generation/token sampling loop while delegating transformer forward execution.
      *

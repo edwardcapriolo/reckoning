@@ -348,33 +348,12 @@ public class ChatCompletionController {
         }
 
         SseEmitter emitter = newSseEmitter();
-        AtomicBoolean closed = new AtomicBoolean(false);
-        emitter.onCompletion(() -> closed.set(true));
-        emitter.onTimeout(() -> closed.set(true));
-        emitter.onError(ignored -> closed.set(true));
+        SseGenerationSession session = new SseGenerationSession(emitter, STREAM_HEARTBEATS);
         UUID finalSessionId = sessionId;
         PreparedRequest finalReady = ready;
         boolean toolsPresent = request.getTools() != null && !request.getTools().isEmpty();
-        AtomicReference<Thread> generationThread = new AtomicReference<>();
-        ScheduledFuture<?> heartbeat = STREAM_HEARTBEATS.scheduleAtFixedRate(() -> {
-            if (closed.get()) {
-                Thread worker = generationThread.get();
-                if (worker != null) {
-                    worker.interrupt();
-                }
-                return;
-            }
-            sendStreamEvent(emitter, closed, SseEmitter.event().comment("keepalive"));
-            if (closed.get()) {
-                Thread worker = generationThread.get();
-                if (worker != null) {
-                    worker.interrupt();
-                }
-            }
-        }, 1, 1, TimeUnit.SECONDS);
-        CompletableFuture.runAsync(() -> {
+        session.start(() -> {
             try {
-                generationThread.set(Thread.currentThread());
                 var promptContext = finalReady.promptSupportBuilder().build();
                 debugPrompt(promptContext.getPrompt());
                 StringBuilder streamedText = new StringBuilder();
@@ -388,8 +367,8 @@ public class ChatCompletionController {
                             streamedText.append(token == null ? "" : token);
                             ReasoningTextSplitter.Part split = reasoningSplitter.accept(token == null ? "" : token);
                             if (!split.reasoning().isEmpty()) {
-                                sendStreamEvent(emitter, closed, streamReasoningDelta(finalSessionId, split.reasoning()));
-                                throwIfStreamClosed(closed);
+                                session.send(streamReasoningDelta(finalSessionId, split.reasoning()));
+                                throwIfStreamClosed(session);
                             }
                             if (split.content().isEmpty()) {
                                 return;
@@ -398,8 +377,8 @@ public class ChatCompletionController {
                                 pendingContent.append(split.content());
                                 String flush = streamableToolAwareContent(pendingContent);
                                 if (!flush.isEmpty()) {
-                                    sendStreamToken(emitter, closed, finalSessionId, flush);
-                                    throwIfStreamClosed(closed);
+                                     sendStreamToken(session, finalSessionId, flush);
+                                     throwIfStreamClosed(session);
                                 }
                             }
                             if (toolsPresent && (streamedText.indexOf("<tools>") >= 0
@@ -408,39 +387,31 @@ public class ChatCompletionController {
                                 pendingContent.setLength(0);
                             }
                             if (!toolsPresent && !suppressContent.get()) {
-                                sendStreamToken(emitter, closed, finalSessionId, split.content());
-                                throwIfStreamClosed(closed);
+                                 sendStreamToken(session, finalSessionId, split.content());
+                                 throwIfStreamClosed(session);
                             }
                         });
-                if (!closed.get()) {
+                if (session.isOpen()) {
                     List<ToolCall> toolCalls = extractToolCalls(model, response, streamedText.toString());
                     if (!toolCalls.isEmpty()) {
                         for (int i = 0; i < toolCalls.size(); i++) {
-                            sendStreamEvent(emitter, closed, streamToolCallDelta(finalSessionId, i, toolCalls.get(i)));
+                            session.send(streamToolCallDelta(finalSessionId, i, toolCalls.get(i)));
                         }
-                        sendStreamEvent(emitter, closed, streamComplete(finalSessionId, io.teknek.reckoning.generator.FinishReason.TOOL_CALLS));
+                        session.send(streamComplete(finalSessionId, io.teknek.reckoning.generator.FinishReason.TOOL_CALLS));
                     } else {
                         if (toolsPresent && pendingContent.length() > 0) {
-                            sendStreamToken(emitter, closed, finalSessionId, pendingContent.toString());
+                            sendStreamToken(session, finalSessionId, pendingContent.toString());
                         }
-                        sendStreamEvent(emitter, closed, streamComplete(finalSessionId, response.finishReason));
+                        session.send(streamComplete(finalSessionId, response.finishReason));
                     }
-                    if (!closed.get()) {
-                        sendStreamEvent(emitter, closed, SseEmitter.event().data("[DONE]"));
+                    if (session.isOpen()) {
+                        session.send(SseEmitter.event().data("[DONE]"));
                     }
-                    if (!closed.get()) {
-                        closed.set(true);
-                        emitter.complete();
-                    }
+                    session.complete();
                 }
                 printProfile("chat.completions.stream model=" + request.getModel());
             } catch (Throwable t) {
-                if (!closed.get()) {
-                    closed.set(true);
-                    emitter.completeWithError(t);
-                }
-            } finally {
-                heartbeat.cancel(false);
+                session.fail(t);
             }
         });
         return emitter;
@@ -465,6 +436,12 @@ public class ChatCompletionController {
 
     private static void throwIfStreamClosed(AtomicBoolean closed) {
         if (closed.get()) {
+            throw new CancellationException("stream closed");
+        }
+    }
+
+    private static void throwIfStreamClosed(SseGenerationSession session) {
+        if (!session.isOpen()) {
             throw new CancellationException("stream closed");
         }
     }
@@ -552,6 +529,12 @@ public class ChatCompletionController {
             return;
         }
         sendStreamEvent(emitter, closed, streamDelta(sessionId, token));
+    }
+
+    private void sendStreamToken(SseGenerationSession session, UUID sessionId, String token) {
+        if (token != null && !token.isEmpty()) {
+            session.send(streamDelta(sessionId, token));
+        }
     }
 
     private void sendStreamEvent(SseEmitter emitter, AtomicBoolean closed, Object event) {

@@ -16,6 +16,11 @@ import java.util.Optional;
  *
  */
 public interface ToolCallParser {
+
+    /** Returns a stateful parser when this model format supports incremental tool parsing. */
+    default IncrementalToolCallParser incremental() {
+        return null;
+    }
     /**
      *
      * @param response the response directly from the AbstractModel

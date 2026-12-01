@@ -15,6 +15,11 @@ public class QwenToolCallParser implements ToolCallParser {
 
     private static final Logger LOG = LoggerFactory.getLogger(LlamaToolCallParser.class);
 
+    @Override
+    public IncrementalToolCallParser incremental() {
+        return new IncrementalParser();
+    }
+
     //"name": "get_match_schedule", "arguments": {"location": "San Jose, California, USA"}}
     public static class QwenFunction {
         public QwenFunction(){}
@@ -98,5 +103,49 @@ public class QwenToolCallParser implements ToolCallParser {
             }
         }
         return allJson;
+    }
+
+    private final class IncrementalParser implements IncrementalToolCallParser {
+        private final StringBuilder pending = new StringBuilder();
+        private final List<ToolCall> calls = new ArrayList<>();
+        private int nextId = 101;
+
+        @Override
+        public List<ToolCall> accept(String chunk) {
+            if (chunk == null || chunk.isEmpty()) {
+                return List.of();
+            }
+            pending.append(chunk);
+            List<ToolCall> completed = new ArrayList<>();
+            String close = "</tool_call>";
+            int closeIndex;
+            while ((closeIndex = pending.indexOf(close)) >= 0) {
+                int openIndex = pending.lastIndexOf("<tool_call>", closeIndex);
+                if (openIndex < 0) {
+                    pending.delete(0, closeIndex + close.length());
+                    continue;
+                }
+                String section = pending.substring(openIndex, closeIndex + close.length());
+                pending.delete(0, closeIndex + close.length());
+                Response response = new Response("", section, io.teknek.reckoning.generator.FinishReason.TOOL_CALLS,
+                        0, List.of(), 0, 0, List.of());
+                for (ToolCall call : extract(response)) {
+                    call.setId(String.valueOf(nextId++));
+                    calls.add(call);
+                    completed.add(call);
+                }
+            }
+            return List.copyOf(completed);
+        }
+
+        @Override
+        public List<ToolCall> calls() {
+            return List.copyOf(calls);
+        }
+
+        @Override
+        public boolean hasIncompleteCall() {
+            return pending.indexOf("<tool_call>") >= 0;
+        }
     }
 }

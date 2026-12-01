@@ -22,5 +22,11 @@ public interface Generator extends Closeable {
             GenerateEvent onTokenWithTimings
     );
 
+    /** Starts the side-by-side token stream API. */
+    default GenerationStream generateStream(UUID session, PromptContext promptContext,
+            GeneratorParameters generatorParameters) {
+        return GenerationStream.start(this, session, promptContext, generatorParameters);
+    }
+
 
 }

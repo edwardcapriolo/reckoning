@@ -1,6 +1,7 @@
 package io.teknek.reckoning.model;
 
 import io.teknek.reckoning.generator.GeneratorParameters;
+import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.safetensors.Config;
@@ -84,6 +85,13 @@ public final class DefaultCausalLanguageModel implements CausalLanguageModel {
             }
         }
         return generateWithoutTimeout(sessionId, promptContext, generatorParameters, eventFired);
+    }
+
+    @Override
+    public GenerationStream generateStream(UUID sessionId, PromptContext promptContext,
+            GeneratorParameters generatorParameters) {
+        return new GenerationEngineRef().generateStream(
+                coordinatorModel, backend, sessionId, promptContext, generatorParameters);
     }
 
     private Response generateWithoutTimeout(UUID sessionId, PromptContext promptContext,

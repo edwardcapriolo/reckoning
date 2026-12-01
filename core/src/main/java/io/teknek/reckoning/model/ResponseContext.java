@@ -2,6 +2,7 @@ package io.teknek.reckoning.model;
 
 import java.util.ArrayList;
 import java.util.List;
+import io.teknek.reckoning.generator.GeneratedToken;
 
 /**
  * This class is a mutable context that is modified during generate. here many of the things
@@ -21,6 +22,14 @@ public class ResponseContext {
     }
 
     public void add(SamplerReturn samplerReturn, GenerateEvent event) {
+        String decoded = add(samplerReturn);
+        if (!abstractModel.isSpecialToken(samplerReturn.token)) {
+            event.emit(samplerReturn.token, decoded, decoded, 0);
+        }
+    }
+
+    /** Appends a sampled token without invoking the legacy callback API. */
+    public String add(SamplerReturn samplerReturn) {
         samplerReturnList.add(samplerReturn);
         int token = samplerReturn.token;
         generatedTokens.add(token);
@@ -28,9 +37,21 @@ public class ResponseContext {
         if (abstractModel.isSpecialToken(token)) {
             responseTextWithSpecialTokens.append(decoded);
         } else {
-            event.emit(token, decoded, decoded, 0);
             responseText.append(decoded);
             responseTextWithSpecialTokens.append(decoded);
+        }
+        return decoded;
+    }
+
+    /** Appends a recorded token without decoding or invoking inference. */
+    public void addReplay(GeneratedToken token, boolean specialToken) {
+        samplerReturnList.add(new SamplerReturn(token.token()));
+        generatedTokens.add(token.token());
+        if (specialToken) {
+            responseTextWithSpecialTokens.append(token.text());
+        } else {
+            responseText.append(token.text());
+            responseTextWithSpecialTokens.append(token.text());
         }
     }
 
