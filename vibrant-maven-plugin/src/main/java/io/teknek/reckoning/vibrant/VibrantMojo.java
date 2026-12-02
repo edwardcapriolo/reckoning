@@ -82,7 +82,7 @@ public class VibrantMojo extends AbstractMojo {
                 .withIncludeStopStrInOutput(false)
                 .withStopWords(List.of("<|eot_id|>"))
                 .withTemperature(0.2f)
-                .withSeed(99998), (int next, String tok, String s1, float f1) -> {
+                .withSeed(99998), (int next, String tok) -> {
         });
         getLog().debug("inference engine reply: " + k.responseText);
         Path p = Path.of(specDir.toURI());

@@ -15,8 +15,8 @@ public class ModelConfig {
     private String quantizedMemType;
 
     public ModelConfig(){
-        setModelName("Llama-3.2-3B-Instruct-JQ4");
-        setOwner("tjake");
+        setModelName("Qwen3-0.6B-JQ4");
+        setOwner("edwardcapriolo");
         setWorkingMemType(DType.F32.toString());
         setQuantizedMemType(DType.I8.toString());
     }

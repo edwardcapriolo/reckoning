@@ -19,4 +19,4 @@ export MAVEN_OPTS="${MAVEN_OPTS:-} --add-opens java.base/java.nio=ALL-UNNAMED --
 cd "$ROOT_DIR"
 mvn -q -pl vibrant-maven-plugin -am -DskipTests install
 cd "$SCRIPT_DIR"
-mvn io.teknek.reckoning:vibrant-maven-plugin:0.0.10-SNAPSHOT:chat
+mvn io.teknek.reckoning:vibrant-maven-plugin:0.0.18-SNAPSHOT:chat

@@ -5,9 +5,12 @@ import io.teknek.reckoning.tensor.AbstractTensor;
 import io.teknek.reckoning.tensor.TensorDisplayUtil;
 import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor.impl.FloatBufferTensor;
+import io.teknek.reckoning.tensor.impl.Q4ByteBufferTensor;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.ValueLayout;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -88,6 +91,50 @@ class NativeOpsBatchDotProductTest {
             actualWeights.close();
             actualOutput.close();
             actualRowOutput.close();
+        }
+    }
+
+    @Test
+    void nativeChunkedBf16Q4MatchesNaive() {
+        Assumptions.assumeTrue(NativeOps.isAvailable(), "native tensor2 unavailable");
+        Lighter expected = new Lighter(new io.dropwizard.metrics5.MetricRegistry(),
+                Map.of(TensorProviderKind.NAIVE, new NaiveOps()));
+        Lighter actual = new Lighter(new io.dropwizard.metrics5.MetricRegistry(),
+                Map.of(TensorProviderKind.SIMD, new NativeOps()));
+        FloatBufferTensor denseWeights = new FloatBufferTensor(TensorShape.of(128, 64));
+        for (int row = 0; row < 128; row++) {
+            for (int column = 0; column < 64; column++) {
+                denseWeights.set(((row * 13 + column * 19) % 251 - 125) / 96.0f, row, column);
+            }
+        }
+        Q4ByteBufferTensor q4Weights = new Q4ByteBufferTensor(denseWeights);
+        try (TensorRef expectedInput = expected.allocate(DType.BF16, TensorShape.of(2, 64));
+             TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(2, 128));
+             TensorRef actualInput = actual.allocate(DType.BF16, TensorShape.of(2, 64));
+             TensorRef actualOutput = actual.allocate(DType.F32, TensorShape.of(2, 128));
+             TensorRef expectedWeights = TensorRef.borrowed(q4Weights);
+             TensorRef actualWeights = TensorRef.borrowed(q4Weights)) {
+            fillModel(expectedInput, 17);
+            fillModel(actualInput, 17);
+            BatchDotProduct expectedOperation = new BatchDotProduct()
+                    .result(expectedOutput).a(expectedInput).b(expectedWeights)
+                    .aColumnOffset(0).bColumnOffset(0).columnLength(64)
+                    .bRowOffset(0).rowChunkSize(128).resultRowOffset(0).kernel(GemmKernel.BATCH);
+            BatchDotProduct actualOperation = new BatchDotProduct()
+                    .result(actualOutput).a(actualInput).b(actualWeights)
+                    .aColumnOffset(0).bColumnOffset(0).columnLength(64)
+                    .bRowOffset(0).rowChunkSize(128).resultRowOffset(0)
+                    .kernel(GemmKernel.CHUNK).threading(Threading.NONE);
+            expected.batchDotProduct(expectedOperation);
+            actual.batchDotProduct(actualOperation);
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 128; column++) {
+                    assertEquals(expectedOutput.get(row, column), actualOutput.get(row, column), 0.30f,
+                            "row=" + row + " column=" + column);
+                }
+            }
+        } finally {
+            denseWeights.close();
         }
     }
 

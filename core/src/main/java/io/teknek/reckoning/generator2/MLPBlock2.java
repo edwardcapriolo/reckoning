@@ -2,11 +2,13 @@ package io.teknek.reckoning.generator2;
 
 import io.dropwizard.metrics5.Timer;
 import io.teknek.reckoning.generator.ForwardPhase;
+import io.teknek.reckoning.DType;
 import io.teknek.reckoning.math.ActivationFunction;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.tensor2.BatchDotProduct;
+import io.teknek.reckoning.tensor2.GemmKernel;
 import io.teknek.reckoning.tensor2.DotProductBatchChunk;
 import io.teknek.reckoning.tensor2.ActivationMultiplyQuantize;
 import io.teknek.reckoning.tensor2.MultiplyAccumulate;
@@ -95,8 +97,14 @@ public class MLPBlock2 implements FeedForward2 {
                             .weightRowStart(chunkStart)
                             .weightRowCount(chunkSize)
                             .outputColumnStart(chunkStart);
-                    projectChunk(gate, input, gateWeights, embeddingLength, chunkStart, chunkSize, phase);
-                    projectChunk(up, input, upWeights, embeddingLength, chunkStart, chunkSize, phase);
+
+                    boolean pairedSupported = lighter.supportsDotProductBatchChunk(paired);
+                    if (pairedSupported) {
+                        lighter.dotProductBatchChunk(paired);
+                    } else {
+                        projectChunk(gate, input, gateWeights, embeddingLength, chunkStart, chunkSize, phase);
+                        projectChunk(up, input, upWeights, embeddingLength, chunkStart, chunkSize, phase);
+                    }
                 });
             }
             applyLora(gateWeightName, gate, input, phase, "mlpblock2.gate_lora");
@@ -144,11 +152,15 @@ public class MLPBlock2 implements FeedForward2 {
     private void projectChunk(TensorRef output, TensorRef input, TensorRef weight, int inputLength,
             int chunkStart, int chunkSize, ForwardPhase phase) {
         if (phase == ForwardPhase.PREFILL && input.shape().first() > 1) {
-            lighter.batchDotProduct(new BatchDotProduct()
+            BatchDotProduct operation = new BatchDotProduct()
                     .result(output).a(input).b(weight)
                     .aColumnOffset(0).bColumnOffset(0).columnLength(inputLength)
                     .resultRowOffset(0).bRowOffset(chunkStart).rowChunkSize(chunkSize)
-                    .threading(io.teknek.reckoning.tensor2.Threading.NONE));
+                    .threading(io.teknek.reckoning.tensor2.Threading.NONE);
+            if (input.dType() == DType.BF16 && weight.dType() == DType.Q4) {
+                operation.kernel(GemmKernel.CHUNK);
+            }
+            lighter.batchDotProduct(operation);
         } else {
             lighter.dotProductRows(output, input, weight, 0, 0, inputLength, chunkStart, chunkSize, chunkStart,
                     io.teknek.reckoning.tensor2.GemmKernel.ROW,

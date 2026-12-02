@@ -1,27 +1,22 @@
 package io.teknek.reckoning.integration.spark;
 
-import io.teknek.reckoning.DType;
 import io.teknek.reckoning.generator.GeneratorParameters;
 import io.teknek.reckoning.generator.Response;
-import io.teknek.reckoning.integration.gemma2.Gemma2Suite;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.AutoModelForCausaLm;
 import io.teknek.reckoning.model.DoNothingGenerateEvent;
+import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.model.RopeStorageMode;
 import io.teknek.reckoning.safetensors.fetch.ModelFetcher;
 import io.teknek.reckoning.safetensors.prompt.PromptContext;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-
+@Tag("large-model")
 public class SparkPromptIT {
 
-    @Disabled
     @Test
     public void gemmaAlbanyFirstTokens() {
         AutoModelForCausaLm.Builder builder = AutoModelForCausaLm.newBuilder(
@@ -30,18 +25,22 @@ public class SparkPromptIT {
         //builder.withKvKeyDType(DType.I8);
         //builder.withKvValueDType(DType.I8);
         //builder.withOutputHeadQuantization(DType.Q4);
-        AbstractModel model = builder.buildLocalTransformerModel();
-
-
-        //AbstractModel model = Gemma2Suite.getOrCreate();
-        PromptContext prompt = model.promptSupport().orElseThrow().builder()
-                .addUserMessage("What is the capital of New York, USA?").build();
-        Response response = model.generate(UUID.randomUUID(), prompt, new GeneratorParameters()
-                        .withMaxTokens(3)
-                        .withTemperature(0.0f)
-
-                        ,
-                (a,b)-> { System.out.print(b);});
-        System.out.println(response);
+         try (AbstractModel model = builder.buildLocalTransformerModel()) {
+             boolean profiling = InferenceProfiler.isEnabled();
+             InferenceProfiler.setEnabled(true);
+             InferenceProfiler.reset();
+             try {
+                 PromptContext prompt = model.promptSupport().orElseThrow().builder()
+                         .addUserMessage("What is the capital of New York, USA?").build();
+                 Response response = model.generate(UUID.randomUUID(), prompt, new GeneratorParameters()
+                                 .withMaxTokens(20)
+                                 .withTemperature(0.0f),
+                        (x,y)-> {System.out.println(System.currentTimeMillis() + "x: "+x + " y:"+ y ); });
+                 System.out.println(response);
+                 InferenceProfiler.printSummary("spark-first-tokens", 40);
+             } finally {
+                 InferenceProfiler.setEnabled(profiling);
+             }
+         }
     }
 }

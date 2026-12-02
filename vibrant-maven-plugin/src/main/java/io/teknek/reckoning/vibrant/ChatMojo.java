@@ -49,11 +49,10 @@ public class ChatMojo extends AbstractMojo {
                     b.addUserMessage(inputLine);
                     var uuid = UUID.randomUUID();
                     Response k = model.generate(uuid, b.build(), new GeneratorParameters()
-
                             .withIncludeStopStrInOutput(false)
                             .withStopWords(List.of("<|eot_id|>"))
                             .withTemperature(0.2f)
-                            .withSeed(99998), (int next, String tok, String s1, float f1) -> {
+                            .withSeed(99998), (int next, String s1) -> {
                         System.out.print(s1);
                     });
                     System.out.println();
