@@ -66,7 +66,7 @@ class JanNanoPromptIT {
                                 .withSeed(42)
                                 .withMaxTokens(50)
                                 .withTimeout(Duration.ofSeconds(90)),
-                        (a,b,c,d) -> { System.out.print(b); System.out.flush(); });
+                        (a,b) -> { System.out.print(b); System.out.flush(); });
                 assertTrue(response.generatedTokens != null && !response.generatedTokens.isEmpty());
                 assertTrue(response.responseTextWithSpecialTokens != null
                         && !response.responseTextWithSpecialTokens.isBlank());
@@ -245,10 +245,10 @@ class JanNanoPromptIT {
         }
 
         @Override
-        public void emit(int next, String nextRaw, String nextCleaned, float timing) {
-            //System.err.print(nextRaw);
+        public void emit(int next, String text) {
+            //System.err.print(text);
             //System.err.flush();
-            pending.append(nextRaw == null ? "" : nextRaw);
+            pending.append(text == null ? "" : text);
             drain(false);
         }
 

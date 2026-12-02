@@ -156,7 +156,7 @@ class DiffusionGemmaTinyCheckpointLoadIT {
 
         try (AbstractModel model = AutoModelForCausaLm.newBuilder(fetcher).buildLocalTransformerModel()) {
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("hello"),
-                    new GeneratorParameters().withMaxTokens(2), (next, nextRaw, nextCleaned, timing) -> { });
+                    new GeneratorParameters().withMaxTokens(2), (next, text) -> { });
 
             assertEquals(2, response.generatedTokens.size());
             assertTrue(response.promptTokens > 0);

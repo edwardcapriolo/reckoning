@@ -254,9 +254,9 @@ public final class ThinkingSmokeBenchmark {
 
     private static final class StreamingPrinter implements GenerateEvent {
         @Override
-        public void emit(int next, String nextRaw, String nextCleaned, float timing) {
-            if (nextCleaned != null && !nextCleaned.isEmpty()) {
-                System.out.print(nextCleaned);
+        public void emit(int next, String text) {
+            if (text != null && !text.isEmpty()) {
+                System.out.print(text);
                 System.out.flush();
             }
         }

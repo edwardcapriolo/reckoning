@@ -87,9 +87,9 @@ public class Llama32ThreeBPromptIT {
         Response response = model.generateWithBackendRef(UUID.randomUUID(), context, new GeneratorParameters()
                 .withMaxTokens(256)
                 .withTemperature(0.0f)
-                .withSeed(42), (next, nextRaw, nextCleaned, timing) -> {
+                .withSeed(42), (next, text) -> {
                     System.err.printf("LLAMA_TOKEN id=%d raw=%s cleaned=%s%n",
-                            next, printable(nextRaw), printable(nextCleaned));
+                            next, printable(text), printable(text));
                     System.err.flush();
                 }, new LocalGenerationBackend(model));
 

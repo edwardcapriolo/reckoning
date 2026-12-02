@@ -56,7 +56,7 @@ class Granite41LlmonPreviewPortIT {
                                 .withSeed(42)
                                 .withMaxTokens(2)
                                 .withTimeout(Duration.ofSeconds(90)),
-                        (a,b,c,d) -> { System.out.println(b);});
+                        (a,b) -> { System.out.println(b);});
                 assertTrue(response.generatedTokens != null && !response.generatedTokens.isEmpty());
                 assertTrue(response.responseTextWithSpecialTokens != null
                         && !response.responseTextWithSpecialTokens.isBlank());
@@ -99,7 +99,7 @@ class Granite41LlmonPreviewPortIT {
                                 .withSeed(42)
                                 .withMaxTokens(50)
                                 .withTimeout(Duration.ofSeconds(90)),
-                        (a,b,c,d) -> { System.out.println(b);});
+                        (a,b) -> { System.out.println(b);});
                 assertTrue(response.generatedTokens != null && !response.generatedTokens.isEmpty());
                 assertTrue(response.responseTextWithSpecialTokens != null
                         && !response.responseTextWithSpecialTokens.isBlank());

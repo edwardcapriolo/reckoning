@@ -42,6 +42,14 @@ public final class BertTransformerBlock2 extends TransformerBlock2 {
     public TensorRef forward(TensorRef embedding, int startPosition, KvCacheSession kvSession,
             Optional<Consumer<List<TensorRef>>> tensorReducer, ForwardPhase phase, int batchSize,
             int sequenceLength, int[] attentionMask) {
+        return forward(embedding, startPosition, kvSession, tensorReducer, phase, batchSize, sequenceLength,
+                attentionMask, ForwardContext.NONE);
+    }
+
+    @Override
+    public TensorRef forward(TensorRef embedding, int startPosition, KvCacheSession kvSession,
+            Optional<Consumer<List<TensorRef>>> tensorReducer, ForwardPhase phase, int batchSize,
+            int sequenceLength, int[] attentionMask, ForwardContext context) {
         TensorRef postAttention;
         try (AbstractModel.TensorRefLease input = model.maybeQuantizeReadOnly(embedding,
                 "berttransformerblock2.maybe_quantize.attention")) {
@@ -65,4 +73,5 @@ public final class BertTransformerBlock2 extends TransformerBlock2 {
         attentionOutput.close();
         return output;
     }
+
 }

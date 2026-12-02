@@ -8,6 +8,8 @@ import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.diffusiongemma.DiffusionGemmaConfig;
 import io.teknek.reckoning.model.diffusiongemma.DiffusionGemmaModel;
+import io.teknek.reckoning.model.embeddinggemma2.EmbeddingGemma2Config;
+import io.teknek.reckoning.model.embeddinggemma2.EmbeddingGemma2Model;
 import io.teknek.reckoning.model.gemma2.Gemma2Config;
 import io.teknek.reckoning.model.gemma2.Gemma2Model;
 import io.teknek.reckoning.model.gemma3.Gemma3Config;
@@ -762,6 +764,7 @@ public class AutoModelForCausaLm {
                 case "GRANITEMOEHYBRID" -> JsonUtils.om.readValue(configFile, GraniteMoeHybridConfig.class);
                 case "GRANITE" -> JsonUtils.om.readValue(configFile, GraniteConfig.class);
                 case "DIFFUSION_GEMMA" -> JsonUtils.om.readValue(configFile, DiffusionGemmaConfig.class);
+                case "EMBEDDING_GEMMA2" -> JsonUtils.om.readValue(configFile, EmbeddingGemma2Config.class);
                 case "NEMOTRON_LABS_DIFFUSION" -> JsonUtils.om.readValue(configFile, NemotronLabsDiffusionConfig.class);
                 default -> throw new IllegalArgumentException(modelType + " not found in AutoModelForCausaLm");
             };
@@ -824,6 +827,9 @@ public class AutoModelForCausaLm {
                         toolCallParser, pool, tensorParallelContext, tensorParallelCollectives,
                         outputHeadQuantization, lighter);
                 case "DIFFUSION_GEMMA" -> new DiffusionGemmaModel(inferenceType, config, weightLoader,
+                        tokenizer, workingMem, workingQuant, effectiveModelQType, mr, settings, toolCallParser, pool,
+                        tensorParallelContext, tensorParallelCollectives, outputHeadQuantization, lighter);
+                case "EMBEDDING_GEMMA2" -> new EmbeddingGemma2Model(inferenceType, config, weightLoader,
                         tokenizer, workingMem, workingQuant, effectiveModelQType, mr, settings, toolCallParser, pool,
                         tensorParallelContext, tensorParallelCollectives, outputHeadQuantization, lighter);
                 case "NEMOTRON_LABS_DIFFUSION" -> new NemotronLabsDiffusionModel(inferenceType, config, weightLoader,

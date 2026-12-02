@@ -97,7 +97,7 @@ class NemotronLabsDiffusionBaseCheckpointIT {
         try (AbstractModel model = AutoModelForCausaLm.newBuilder(FETCHER).buildLocalTransformerModel()) {
             NemotronLabsDiffusionModel nemotron = (NemotronLabsDiffusionModel) model;
             Response response = nemotron.generateArBaseline(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(1), (next, nextRaw, nextCleaned, timing) -> { });
+                    new GeneratorParameters().withMaxTokens(1), (next, text) -> { });
 
             assertEquals(1, response.generatedTokens.size());
             assertTrue(response.generatedTokens.getFirst() >= 0);
@@ -111,8 +111,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
         try (AbstractModel model = AutoModelForCausaLm.newBuilder(FETCHER).buildLocalTransformerModel()) {
             NemotronLabsDiffusionModel nemotron = (NemotronLabsDiffusionModel) model;
             Response response = nemotron.generateArBaseline(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(6), (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("AR " + nextCleaned + " " + next));
+                    new GeneratorParameters().withMaxTokens(6), (next, text) ->
+                            System.out.println("AR " + text + " " + next));
 
             System.out.println("AR_TEXT=" + response.responseText);
             assertEquals(6, response.generatedTokens.size());
@@ -136,8 +136,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
 
             NemotronLabsDiffusionModel nemotron = (NemotronLabsDiffusionModel) model;
             Response response = nemotron.generateArBaseline(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(3), (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("QOD_AR " + nextCleaned + " " + next));
+                    new GeneratorParameters().withMaxTokens(3), (next, text) ->
+                            System.out.println("QOD_AR " + text + " " + next));
 
             System.out.println("QOD_AR_TEXT=" + response.responseText);
             assertEquals(3, response.generatedTokens.size());
@@ -160,8 +160,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             NemotronLabsDiffusionModel nemotron = (NemotronLabsDiffusionModel) model;
             InferenceProfiler.reset();
             Response response = nemotron.generateArBaseline(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(25), (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("QOD_AR_PROFILE " + nextCleaned + " " + next));
+                    new GeneratorParameters().withMaxTokens(25), (next, text) ->
+                            System.out.println("QOD_AR_PROFILE " + text + " " + next));
 
             System.out.println("QOD_AR_PROFILE_TEXT=" + response.responseText);
             InferenceProfiler.printSummary("nemotron qod ar one-shot", 40);
@@ -189,8 +189,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             NemotronLabsDiffusionModel nemotron = (NemotronLabsDiffusionModel) model;
             InferenceProfiler.reset();
             Response response = nemotron.generateArBaseline(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(25), (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("QOD_AR_PROFILE_Q4_HEAD " + nextCleaned + " " + next));
+                    new GeneratorParameters().withMaxTokens(25), (next, text) ->
+                            System.out.println("QOD_AR_PROFILE_Q4_HEAD " + text + " " + next));
 
             System.out.println("QOD_AR_PROFILE_Q4_HEAD_TEXT=" + response.responseText);
             InferenceProfiler.printSummary("nemotron qod ar one-shot q4 head", 40);
@@ -207,7 +207,7 @@ class NemotronLabsDiffusionBaseCheckpointIT {
     void baseCheckpointDiffusionGenerateOneTokenSmoke() {
         try (AbstractModel model = AutoModelForCausaLm.newBuilder(FETCHER).buildLocalTransformerModel()) {
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("The capital of France is"),
-                    new GeneratorParameters().withMaxTokens(1), (next, nextRaw, nextCleaned, timing) -> { });
+                    new GeneratorParameters().withMaxTokens(1), (next, text) -> { });
 
             assertEquals(1, response.generatedTokens.size());
             assertTrue(response.generatedTokens.getFirst() >= 0);
@@ -224,8 +224,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
                 .buildLocalTransformerModel()) {
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("Question: What is Paris?\nAnswer:"),
                     new GeneratorParameters().withMaxTokens(4).withDiffusionBlockLength(4),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("DIFFUSION_BLOCK4 " + nextCleaned + " " + next));
+                    (next, text) ->
+                            System.out.println("DIFFUSION_BLOCK4 " + text + " " + next));
 
             System.out.println("DIFFUSION_BLOCK4_TEXT=" + response.responseText);
             assertEquals(4, response.generatedTokens.size());
@@ -248,8 +248,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             InferenceProfiler.reset();
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("Question: What is Paris?\nAnswer:"),
                     new GeneratorParameters().withMaxTokens(33),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("DIFFUSION_BLOCK32 " + nextCleaned + " " + next));
+                    (next, text) ->
+                            System.out.println("DIFFUSION_BLOCK32 " + text + " " + next));
 
             System.out.println("DIFFUSION_BLOCK32_TEXT=" + response.responseText);
             InferenceProfiler.printSummary("nemotron qod diffusion block32", 40);
@@ -286,8 +286,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             //    PromptContext pc = model.promptSupport().get().builder().addUserMessage("What is Paris?").build();
             //    Response response = model.generate(UUID.randomUUID(), PromptContext.of("Question: What is Paris?\nAnswer:"),
                         new GeneratorParameters().withMaxTokens(33),
-                        (next, nextRaw, nextCleaned, timing) ->
-                                System.out.println("DIFFUSION_BLOCK32_GPU_LOGITS " + nextCleaned + " " + next));
+                        (next, text) ->
+                                System.out.println("DIFFUSION_BLOCK32_GPU_LOGITS " + text + " " + next));
 
                 System.out.println("DIFFUSION_BLOCK32_GPU_LOGITS_TEXT=" + response.responseText);
                 InferenceProfiler.printSummary("nemotron qod diffusion block32 gpu block logits", 40);
@@ -322,8 +322,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             InferenceProfiler.reset();
             Response response = model.generate(UUID.randomUUID(), prompt,
                     new GeneratorParameters().withMaxTokens(128),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("INSTRUCT_DIFFUSION_MATH " + nextCleaned + " " + next));
+                        (next, text) ->
+                                System.out.println("INSTRUCT_DIFFUSION_MATH " + text + " " + next));
 
             System.out.println("INSTRUCT_DIFFUSION_MATH_TEXT=" + response.responseText);
             System.out.println("INSTRUCT_DIFFUSION_MATH_RESPONSE=" + response);
@@ -351,8 +351,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             InferenceProfiler.reset();
             Response response = model.generate(UUID.randomUUID(), prompt,
                     new GeneratorParameters().withMaxTokens(32),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_DENSE " + nextCleaned + " " + next));
+                        (next, text) ->
+                                System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_DENSE " + text + " " + next));
 
             System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_DENSE_TEXT=" + response.responseText);
             System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_DENSE_RESPONSE=" + response);
@@ -382,8 +382,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             InferenceProfiler.reset();
             Response response = model.generate(UUID.randomUUID(), prompt,
                     new GeneratorParameters().withMaxTokens(32),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_TURBOQUANT " + nextCleaned + " " + next));
+                        (next, text) ->
+                                System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_TURBOQUANT " + text + " " + next));
 
             System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_TURBOQUANT_TEXT=" + response.responseText);
             System.out.println("INSTRUCT_DIFFUSION_MATH_CPU_TURBOQUANT_RESPONSE=" + response);
@@ -409,8 +409,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
             InferenceProfiler.reset();
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("Question: What is Paris?\nAnswer:"),
                     new GeneratorParameters().withMaxTokens(33),
-                    (next, nextRaw, nextCleaned, timing) ->
-                            System.out.println("DIFFUSION_BLOCK32_LORA " + nextCleaned + " " + next));
+                        (next, text) ->
+                                System.out.println("DIFFUSION_BLOCK32_LORA " + text + " " + next));
 
             System.out.println("DIFFUSION_BLOCK32_LORA_TEXT=" + response.responseText);
             InferenceProfiler.printSummary("nemotron qod diffusion block32 linear-spec-lora", 40);
@@ -429,8 +429,8 @@ class NemotronLabsDiffusionBaseCheckpointIT {
     void baseCheckpointDiffusionMultiTokenSmoke() {
         try (AbstractModel model = AutoModelForCausaLm.newBuilder(new ModelFetcher(QOD_OWNER, QOD_MODEL)).buildLocalTransformerModel()) {
             Response response = model.generate(UUID.randomUUID(), PromptContext.of("Give me a history of Lake George"),
-                    new GeneratorParameters().withMaxTokens(1024), (next, nextRaw, nextCleaned, timing) -> {
-                System.out.println(nextCleaned + " " + next);
+                    new GeneratorParameters().withMaxTokens(1024), (next, text) -> {
+                System.out.println(text + " " + next);
                     });
 
             System.out.println(response);

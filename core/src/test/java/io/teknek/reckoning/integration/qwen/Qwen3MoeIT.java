@@ -120,10 +120,10 @@ public class Qwen3MoeIT {
     }
 
     private static GenerateEvent printTokens(String label) {
-        return (next, nextRaw, nextCleaned, timing) -> {
-            System.out.print(nextRaw == null ? "" : nextRaw);
+        return (next, text) -> {
+            System.out.print(text == null ? "" : text);
             System.out.flush();
-            System.out.printf("%n[%s token=%d elapsed=%.3fs]%n", label, next, timing);
+            System.out.printf("%n[%s token=%d]%n", label, next);
         };
     }
 }

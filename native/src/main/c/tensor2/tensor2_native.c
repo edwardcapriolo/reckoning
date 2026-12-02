@@ -542,6 +542,7 @@ tensor2_status tensor2_dot_product_rows_bf16_bf16_pool(
         int result_stride, int input_stride, int weight_stride) {
     if (!tensor2_pool_initialized || result_rows < 0 || weight_row_count < 0) return TENSOR2_UNSUPPORTED;
     if (result_rows == 0 || weight_row_count == 0) return TENSOR2_OK;
+
     int count = result_rows * weight_row_count;
     tensor2_bf16_pool_job *jobs = calloc((size_t) count, sizeof(*jobs));
     if (jobs == NULL) return TENSOR2_UNSUPPORTED;
@@ -564,7 +565,7 @@ tensor2_status tensor2_dot_product_rows_bf16_bf16_pool(
                     .weight_start = weight_start,
                     .input_length = input_length,
                     .weight_row = weight_row_start + weight,
-                    .result_column_start = result_column_start,
+                    .result_column_start = result_column_start + weight,
                     .result_stride = result_stride,
                     .input_stride = input_stride,
                     .weight_stride = weight_stride};

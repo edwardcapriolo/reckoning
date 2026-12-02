@@ -7,10 +7,7 @@ import io.teknek.reckoning.tensor.impl.Q8ByteBufferTensor;
 import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor.operations.gpunative.GpuBufferAllocator;
 import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
@@ -20,10 +17,8 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tensor2PerformanceCase
-class Tensor2LighterBatchDotProductFuzzTest {
-    @ParameterizedTest(name = "{0} {1}")
-    @MethodSource("casesAndCandidates")
-    void batchDotProductMatchesNaiveLighter(BatchDotProductFuzzCases.Case c, Candidate candidate, GemmKernel kernel) {
+final class BatchDotProductTestSupport {
+    static void batchDotProductMatchesNaiveLighter(BatchDotProductFuzzCases.Case c, Candidate candidate, GemmKernel kernel) {
         Lighter expected = naiveOnly();
         Lighter actual = candidate.lighter();
         TensorRef expectedA = expected.allocate(DType.F32, TensorShape.of(c.aRows(), c.aColumns()));
@@ -49,9 +44,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    @ParameterizedTest(name = "shared i8-q4 {0} {1}")
-    @MethodSource("sharedI8Q4CasesAndCandidates")
-    void sharedI8Q4CasesMatchAcrossTensor2Providers(BatchDotProductFuzzCases.Case c, Candidate candidate,
+    static void sharedI8Q4CasesMatchAcrossTensor2Providers(BatchDotProductFuzzCases.Case c, Candidate candidate,
             GemmKernel kernel) {
         Lighter expected = naiveOnly();
         Lighter actual = candidate.lighter();
@@ -76,9 +69,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    @ParameterizedTest(name = "q8 {0} {1}")
-    @MethodSource("q8CasesAndCandidates")
-    void batchDotProductF32Q8MatchesNaiveLighter(BatchDotProductFuzzCases.Case c, Candidate candidate,
+    static void batchDotProductF32Q8MatchesNaiveLighter(BatchDotProductFuzzCases.Case c, Candidate candidate,
             GemmKernel kernel) {
         Lighter expected = naiveOnly();
         Lighter actual = candidate.lighter();
@@ -105,9 +96,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    @ParameterizedTest(name = "panama strict {0} {1}")
-    @MethodSource("panamaStrictDTypeCases")
-    void panamaBatchDotProductSupportsProductionDTypesWithoutFallback(DTypeCase dtypeCase,
+    static void panamaBatchDotProductSupportsProductionDTypesWithoutFallback(DTypeCase dtypeCase,
             BatchDotProductFuzzCases.Case c, GemmKernel kernel) {
         Lighter expected = naiveOnly();
         io.dropwizard.metrics5.MetricRegistry metrics = new io.dropwizard.metrics5.MetricRegistry();
@@ -123,15 +112,16 @@ class Tensor2LighterBatchDotProductFuzzTest {
         actual.batchDotProduct(operation(c, actualResult, actualA, actualB, kernel));
 
         assertClose(dtypeCase, c, expectedResult, actualResult);
-        assertEquals(1, metrics.meter(new io.dropwizard.metrics5.MetricName("tensor2.batch_dot_product",
+        long expectedProviderCalls = kernel == GemmKernel.TILED
+                ? (c.rowChunkSize() + 7 - 1) / 7
+                : 1;
+        assertEquals(expectedProviderCalls, metrics.meter(new io.dropwizard.metrics5.MetricName("tensor2.batch_dot_product",
                 Map.of(Lighter.TENSOR_OP_KEY, TensorProviderKind.PANAMA.name()))).getCount(), dtypeCase + " " + c);
         assertEquals(0, metrics.meter(new io.dropwizard.metrics5.MetricName("tensor2.batch_dot_product",
                 Map.of(Lighter.TENSOR_OP_KEY, TensorProviderKind.NAIVE.name()))).getCount(), dtypeCase + " " + c);
     }
 
-    @ParameterizedTest(name = "bf16 output {0}")
-    @MethodSource("bf16OutputCases")
-    void panamaBf16Bf16Bf16MatchesNaive(BatchDotProductFuzzCases.Case c, GemmKernel kernel) {
+    static void panamaBf16Bf16Bf16MatchesNaive(BatchDotProductFuzzCases.Case c, GemmKernel kernel) {
         Lighter expected = naiveOnly();
         Lighter actual = new Lighter(nullMetricRegistry(), Map.of(TensorProviderKind.PANAMA, new PanamaOps()));
         TensorRef expectedA = operand(expected, DType.BF16, c.aRows(), c.aColumns(), c.seed());
@@ -152,9 +142,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    @ParameterizedTest(name = "row bf16 output {0} {1}")
-    @MethodSource("rowBf16Candidates")
-    void rowBf16Bf16Bf16MatchesNaive(BatchDotProductFuzzCases.Case c, Candidate candidate, GemmKernel kernel) {
+    static void rowBf16Bf16Bf16MatchesNaive(BatchDotProductFuzzCases.Case c, Candidate candidate, GemmKernel kernel) {
         Lighter expected = naiveOnly();
         Lighter actual = candidate.lighter();
         TensorRef expectedA = operand(expected, DType.BF16, c.aRows(), c.aColumns(), c.seed());
@@ -232,9 +220,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
                         .map(kernel -> Arguments.of(args.get()[0], candidate, kernel))));
     }
 
-    @ParameterizedTest(name = "gpu {0} {1}")
-    @MethodSource("gpuSharedI8Q4Cases")
-    void gpuSharedI8Q4CasesMatchCpuOracle(BatchDotProductFuzzCases.Case c, GemmKernel kernel) {
+    static void gpuSharedI8Q4CasesMatchCpuOracle(BatchDotProductFuzzCases.Case c, GemmKernel kernel) {
         try (GpuBatchDotHarness gpu = GpuBatchDotHarness.create()) {
             Lighter expected = naiveOnly();
             try (TensorRef expectedA = sharedOperand(expected, DType.I8, c.aRows(), c.aColumns(), c.seed(), false);
@@ -260,8 +246,7 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    @Test
-    void gpuSingleSharedI8Q4CaseMatchesCpuOracle() {
+    static void gpuSingleSharedI8Q4CaseMatchesCpuOracle() {
         Arguments arguments = gpuSharedI8Q4Cases().findFirst().orElseThrow();
         Object[] values = arguments.get();
         gpuSharedI8Q4CasesMatchCpuOracle((BatchDotProductFuzzCases.Case) values[0], (GemmKernel) values[1]);
@@ -457,14 +442,14 @@ class Tensor2LighterBatchDotProductFuzzTest {
         }
     }
 
-    private record DTypeCase(DType aType, DType bType, float tolerance) {
+    record DTypeCase(DType aType, DType bType, float tolerance) {
         @Override
         public String toString() {
             return aType + "x" + bType;
         }
     }
 
-    private record Candidate(String name, boolean enabled, Supplier<Lighter> lighterFactory) {
+    record Candidate(String name, boolean enabled, Supplier<Lighter> lighterFactory) {
         Lighter lighter() {
             return lighterFactory.get();
         }

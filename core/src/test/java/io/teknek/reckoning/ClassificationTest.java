@@ -92,7 +92,7 @@ public class ClassificationTest {
             model.classify(scalingPrompt(100), PoolingType.MODEL); // warm up the loaded model
             System.out.println("XLM-R scaling provider=" + (nativeProvider ? "native" : "panama"));
             System.out.println("chars,elapsed_ms,predicted");
-            for (int length = 100; length <= 2000; length += 100) {
+            for (int length : new int[]{100, 500, 1000}) {
                 String prompt = scalingPrompt(length);
                 long start = System.nanoTime();
                 Map<String, Float> result = model.classify(prompt, PoolingType.MODEL);

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.teknek.reckoning.JsonUtils;
 import io.teknek.reckoning.generator.GeneratorParameters;
+import io.teknek.reckoning.generator.GeneratedToken;
+import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.model.*;
 import io.teknek.reckoning.model.Error;
@@ -114,7 +116,7 @@ public class ChatCompletionController {
         }
         try {
             long generateStart = System.nanoTime();
-            Response response = model.generate(UUID.randomUUID(), prompt, parameters, new DoNothingGenerateEvent());
+            Response response = GenerationStream.collect(generationStream(model, UUID.randomUUID(), prompt, parameters));
             debugElapsed("completion.generate", generateStart);
             return new ResponseEntity<>(completionResponse(UUID.randomUUID(), modelName, response.responseText,
                     completionFinishReason(response.finishReason)), HttpStatus.OK);
@@ -134,39 +136,32 @@ public class ChatCompletionController {
             }
         }
         SseEmitter emitter = newSseEmitter();
-        AtomicBoolean closed = new AtomicBoolean(false);
-        emitter.onCompletion(() -> closed.set(true));
-        emitter.onTimeout(() -> closed.set(true));
-        emitter.onError(ignored -> closed.set(true));
+        SseGenerationSession session = new SseGenerationSession(emitter, STREAM_HEARTBEATS);
         UUID finalSessionId = sessionId;
-        CompletableFuture.runAsync(() -> {
+        session.start(() -> {
             long generateStart = System.nanoTime();
             try {
-                Response response = model.generate(finalSessionId, prompt, parameters,
-                        (int next, String tok, String token, float f) -> {
-                            String text = token == null ? "" : token;
-                            if (!text.isEmpty()) {
-                                sendStreamEvent(emitter, closed, completionChunk(finalSessionId, modelName, text, null));
-                                throwIfStreamClosed(closed);
-                            }
-                        });
-                if (!closed.get()) {
-                    sendStreamEvent(emitter, closed, completionChunk(finalSessionId, modelName, "",
+                GenerationStream stream = generationStream(model, finalSessionId, prompt, parameters);
+                session.attachGenerationCancellation(stream::close);
+                Response response;
+                try (stream) {
+                    for (GeneratedToken token : stream) {
+                        if (token.text() != null && !token.text().isEmpty()) {
+                            session.send(completionChunk(finalSessionId, modelName, token.text(), null));
+                            throwIfStreamClosed(session);
+                        }
+                    }
+                    response = stream.result();
+                }
+                if (session.isOpen()) {
+                    session.send(completionChunk(finalSessionId, modelName, "",
                             completionFinishReason(response.finishReason)));
                 }
                 debugElapsed("completion.stream_generate", generateStart);
-                if (!closed.get()) {
-                    sendStreamEvent(emitter, closed, "[DONE]");
-                }
-                if (!closed.get()) {
-                    closed.set(true);
-                    emitter.complete();
-                }
+                if (session.isOpen()) session.send("[DONE]");
+                session.complete();
             } catch (Throwable t) {
-                if (!closed.get()) {
-                    closed.set(true);
-                    emitter.completeWithError(t);
-                }
+                session.fail(t);
             }
         });
         return emitter;
@@ -174,6 +169,15 @@ public class ChatCompletionController {
 
     private static String completionModelName(CreateCompletionRequest request) {
         return request.getModel();
+    }
+
+    private static GenerationStream generationStream(CausalLanguageModel model, UUID sessionId,
+            PromptContext prompt, GeneratorParameters parameters) {
+        if (model.getConfig() == null) {
+            return GenerationStream.start(model, sessionId, prompt, parameters);
+        }
+        GenerationStream stream = model.generateStream(sessionId, prompt, parameters);
+        return stream != null ? stream : GenerationStream.start(model, sessionId, prompt, parameters);
     }
 
     private static GeneratorParameters completionParameters(CreateCompletionRequest request) {
@@ -268,8 +272,8 @@ public class ChatCompletionController {
                     debugPrompt(promptContext.getPrompt());
                     long generateStart = System.nanoTime();
                     resetProfile();
-                    Response resp = model.generate(UUID.randomUUID(), promptContext,
-                            ready.generatorParameters(), new DoNothingGenerateEvent());
+                    Response resp = GenerationStream.collect(generationStream(model, UUID.randomUUID(), promptContext,
+                            ready.generatorParameters()));
                     debugElapsed("chat.generate", generateStart);
                     printProfile("chat.completions model=" + request.getModel());
                     CreateChatCompletionResponse response = new CreateChatCompletionResponse();
@@ -358,39 +362,46 @@ public class ChatCompletionController {
                 debugPrompt(promptContext.getPrompt());
                 StringBuilder streamedText = new StringBuilder();
                 StringBuilder pendingContent = new StringBuilder();
-                ReasoningTextSplitter reasoningSplitter = new ReasoningTextSplitter(
-                        ReasoningTextSplitter.promptEndsInsideReasoning(promptContext.getPrompt()));
+                ReasoningParser.Incremental reasoningParser = AbstractModel.reasoningParser(model.getConfig())
+                        .incremental(ReasoningTextSplitter.promptEndsInsideReasoning(promptContext.getPrompt()));
                 AtomicBoolean suppressContent = new AtomicBoolean(false);
                 resetProfile();
-                Response response = model.generate(finalSessionId, promptContext, finalReady.generatorParameters(),
-                        (int next, String tok, String token, float f) -> {
-                            streamedText.append(token == null ? "" : token);
-                            ReasoningTextSplitter.Part split = reasoningSplitter.accept(token == null ? "" : token);
-                            if (!split.reasoning().isEmpty()) {
-                                session.send(streamReasoningDelta(finalSessionId, split.reasoning()));
+                GenerationStream generation = generationStream(model, finalSessionId, promptContext,
+                        finalReady.generatorParameters());
+                session.attachGenerationCancellation(generation::close);
+                Response response;
+                try (generation) {
+                    for (GeneratedToken generatedToken : generation) {
+                        String token = generatedToken.text();
+                        streamedText.append(token == null ? "" : token);
+                        ReasoningParser.Parsed split = reasoningParser.accept(token == null ? "" : token);
+                        if (!split.reasoning().isEmpty()) {
+                            session.send(streamReasoningDelta(finalSessionId, split.reasoning()));
+                            throwIfStreamClosed(session);
+                        }
+                        if (split.content().isEmpty()) {
+                            continue;
+                        }
+                        if (toolsPresent && !suppressContent.get()) {
+                            pendingContent.append(split.content());
+                            String flush = streamableToolAwareContent(pendingContent);
+                            if (!flush.isEmpty()) {
+                                sendStreamToken(session, finalSessionId, flush);
                                 throwIfStreamClosed(session);
                             }
-                            if (split.content().isEmpty()) {
-                                return;
-                            }
-                            if (toolsPresent && !suppressContent.get()) {
-                                pendingContent.append(split.content());
-                                String flush = streamableToolAwareContent(pendingContent);
-                                if (!flush.isEmpty()) {
-                                     sendStreamToken(session, finalSessionId, flush);
-                                     throwIfStreamClosed(session);
-                                }
-                            }
-                            if (toolsPresent && (streamedText.indexOf("<tools>") >= 0
-                                    || streamedText.indexOf("<tool_call>") >= 0)) {
-                                suppressContent.set(true);
-                                pendingContent.setLength(0);
-                            }
-                            if (!toolsPresent && !suppressContent.get()) {
-                                 sendStreamToken(session, finalSessionId, split.content());
-                                 throwIfStreamClosed(session);
-                            }
-                        });
+                        }
+                        if (toolsPresent && (streamedText.indexOf("<tools>") >= 0
+                                || streamedText.indexOf("<tool_call>") >= 0)) {
+                            suppressContent.set(true);
+                            pendingContent.setLength(0);
+                        }
+                        if (!toolsPresent && !suppressContent.get()) {
+                            sendStreamToken(session, finalSessionId, split.content());
+                            throwIfStreamClosed(session);
+                        }
+                    }
+                    response = generation.result();
+                }
                 if (session.isOpen()) {
                     List<ToolCall> toolCalls = extractToolCalls(model, response, streamedText.toString());
                     if (!toolCalls.isEmpty()) {

@@ -42,8 +42,8 @@ public final class BertMLPBlock2 implements FeedForward2 {
     @Override
     public TensorRef forward(TensorRef input, Optional<Consumer<List<TensorRef>>> tensorReducer, ForwardPhase phase) {
         int rows = (int) input.shape().first();
-        TensorRef intermediate = model.makeDenseTensorRef(rows, intermediateLength);
-        TensorRef output = model.makeDenseTensorRef(rows, embeddingLength);
+            TensorRef intermediate = model.makeDenseTensorRef(rows, intermediateLength);
+            TensorRef output = model.makeDenseTensorRef(rows, embeddingLength);
         try {
             project(intermediate, input, intermediateWeight, intermediateBias);
             activate(intermediate);
@@ -80,4 +80,5 @@ public final class BertMLPBlock2 implements FeedForward2 {
             }
         }
     }
+
 }

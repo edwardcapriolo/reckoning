@@ -60,4 +60,13 @@ public class ToolCall {
     public int hashCode() {
         return Objects.hash(name, parameters);
     }
+
+    @Override
+    public String toString() {
+        return "ToolCall{" +
+                "name='" + name + '\'' +
+                ", id='" + id + '\'' +
+                ", parameters=" + parameters +
+                '}';
+    }
 }

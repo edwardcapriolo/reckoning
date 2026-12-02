@@ -5,6 +5,7 @@ import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.safetensors.fetch.ModelFetcher;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Disabled;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Disabled("Downloads the EmbeddingGemma 2 tokenizer for every test method")
 class EmbeddingGemma2TokenizerLoadTest {
     @Test
     @Tag("integration")

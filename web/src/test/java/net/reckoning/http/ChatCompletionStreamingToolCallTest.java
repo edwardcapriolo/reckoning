@@ -181,7 +181,7 @@ class ChatCompletionStreamingToolCallTest {
             try {
                 for (int i = 0; i < 100; i++) {
                     emitted.incrementAndGet();
-                    event.emit(i, "x", "x", 0.0f);
+                    event.emit(i, "x");
                 }
             } catch (Throwable t) {
                 stoppedBy.set(t);
@@ -221,7 +221,7 @@ class ChatCompletionStreamingToolCallTest {
         Mockito.when(model.generate(any(UUID.class), any(), any(), any(GenerateEvent.class))).thenAnswer(invocation -> {
             GenerateEvent event = invocation.getArgument(3);
             for (String chunk : List.of("<", "think>", "reason", "</", "think>", "answer")) {
-                event.emit(0, chunk, chunk, 0.0f);
+                event.emit(0, chunk);
             }
             return new Response("answer", "<think>reason</think>answer", FinishReason.STOP_TOKEN, 0, List.of(), 0, 0, List.of())
                     .copyWithText("answer", "<think>reason</think>answer", "reason");
@@ -290,7 +290,7 @@ class ChatCompletionStreamingToolCallTest {
                 generated.substring(0, generated.indexOf("<tool_call>")),
                 "<", "tool", "_call>",
                 generated.substring(generated.indexOf("<tool_call>") + "<tool_call>".length()))) {
-            event.emit(token++, chunk, chunk, 0.0f);
+                event.emit(token++, chunk);
         }
     }
 

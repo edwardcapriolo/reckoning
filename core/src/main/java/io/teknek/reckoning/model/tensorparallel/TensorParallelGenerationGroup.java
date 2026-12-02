@@ -4,7 +4,9 @@ import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.GenerateEvent;
 import io.teknek.reckoning.model.GenerationBackendRef;
 import io.teknek.reckoning.model.GenerationCursor;
+import io.teknek.reckoning.model.GenerationEngineRef;
 import io.teknek.reckoning.generator.GeneratorParameters;
+import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.model.tensorparallel.transport.SharedKvPrefixRestoreRequest;
 import io.teknek.reckoning.model.tensorparallel.transport.SharedKvPrefixRestoreResult;
@@ -92,6 +94,13 @@ public class TensorParallelGenerationGroup implements AutoCloseable {
         Objects.requireNonNull(coordinatorModel, "coordinatorModel");
         return coordinatorModel.generateWithBackendRef(sessionId, promptContext, generatorParameters, eventFired,
                 new TensorParallelGenerationBackend());
+    }
+
+    public GenerationStream generateStream(UUID sessionId, AbstractModel coordinatorModel,
+            PromptContext promptContext, GeneratorParameters generatorParameters) {
+        Objects.requireNonNull(coordinatorModel, "coordinatorModel");
+        return new GenerationEngineRef().generateStream(coordinatorModel, new TensorParallelGenerationBackend(),
+                sessionId, promptContext, generatorParameters);
     }
 
     private final class TensorParallelGenerationBackend implements GenerationBackendRef {

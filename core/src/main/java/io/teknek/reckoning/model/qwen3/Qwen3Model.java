@@ -10,6 +10,8 @@ import io.teknek.reckoning.generator2.TransformerBlock2;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.llama.LlamaModel;
+import io.teknek.reckoning.model.AbstractModel;
+import io.teknek.reckoning.model.ReasoningParser;
 import io.teknek.reckoning.model.tensorparallel.DefaultTransformerWeightPolicyResolver;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelCollectives;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelContext;
@@ -113,8 +115,8 @@ public class Qwen3Model extends LlamaModel {
 
     @Override
     protected Response postProcessResponse(Response response) {
-        QwenReasoningParser.Parsed parsed = QwenReasoningParser.parse(response.responseTextWithSpecialTokens,
-                response.responseText);
+        ReasoningParser.Parsed parsed = AbstractModel.reasoningParser(getConfig()).parse(
+                response.responseTextWithSpecialTokens, response.responseText);
         return response.copyWithText(parsed.content(), response.responseTextWithSpecialTokens, parsed.reasoning());
     }
 

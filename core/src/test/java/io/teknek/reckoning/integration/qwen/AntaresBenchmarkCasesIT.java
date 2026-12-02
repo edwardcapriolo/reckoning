@@ -38,8 +38,8 @@ class AntaresBenchmarkCasesIT {
             PromptContext prompt = PromptContext.of(promptText);
             Response response = model.generateWithBackendRef(UUID.randomUUID(), prompt,
                     new GeneratorParameters().withTemperature(0.0f).withMaxTokens(maxTokens).withSeed(42),
-                    (next, nextRaw, nextCleaned, timing) -> {
-                        System.out.print(nextCleaned);
+                    (next, text) -> {
+                        System.out.print(text);
                         System.out.flush();
                     }, new LocalGenerationBackend(model));
             System.out.println();

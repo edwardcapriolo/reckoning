@@ -60,8 +60,8 @@ class CompletionControllerTest {
         CausalLanguageModel model = Mockito.mock(CausalLanguageModel.class);
         Mockito.when(model.generate(any(UUID.class), any(), any(), any(GenerateEvent.class))).thenAnswer(invocation -> {
             GenerateEvent event = invocation.getArgument(3);
-            event.emit(1, "hello", "hello", 0.0f);
-            event.emit(2, " world", " world", 0.0f);
+            event.emit(1, "hello");
+            event.emit(2, " world");
             return new Response("hello world", "hello world", FinishReason.STOP_TOKEN, 0, List.of(), 0, 0,
                     List.of());
         });

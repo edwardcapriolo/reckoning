@@ -96,6 +96,21 @@ import static io.teknek.reckoning.tensor.DebugSupport.debug;
  * https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/</p>
  */
 public abstract class AbstractModel implements Generator, Classifier, TensorPlanAdaptiveSplitTuner {
+
+    /** Selects the known reasoning format for a loaded model configuration. */
+    public static ReasoningParser reasoningParser(io.teknek.reckoning.safetensors.Config config) {
+        if (config != null && config.architectures != null) {
+            for (String architecture : config.architectures) {
+                if (architecture != null && architecture.toLowerCase().contains("qwen3")) {
+                    return new DelimitedReasoningParser("<think>", "</think>");
+                }
+                if (architecture != null && architecture.toLowerCase().contains("gemma4")) {
+                    return new DelimitedReasoningParser("<|channel>thought\n", "<channel|>");
+                }
+            }
+        }
+        return ReasoningParser.identity();
+    }
     static final Logger logger = LoggerFactory.getLogger(AbstractModel.class);
 
     public static final int DEFAULT_MAX_PREFILL_BATCH_SIZE = 512;
@@ -824,28 +839,6 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         return ModelInputName.INPUT_IDS;
     }
 
-    /**
-     * Prepares the typed model inputs for one generation forward step.
-     *
-     * @param inputIds token ids for one request. When used, this is a one-dimensional sequence of vocabulary ids.
-     * @param inputsEmbeds optional precomputed embeddings with shape {@code [batch, sequence, embedding]}. Dimension 0
-     * is request batch index, dimension 1 is token position, and dimension 2 is the dense embedding vector.
-     * @param attentionMask optional one-dimensional mask aligned to the sequence dimension; non-null values are sliced
-     * to match the prepared sequence length.
-     * @param encoderAttentionMask optional one-dimensional encoder-side mask for encoder-decoder models. It is retained
-     * as encoder input context and is not sliced to the decoder sequence length.
-     * @param positionIds optional one-dimensional positions aligned to the sequence dimension; non-null values are
-     * sliced to match the prepared sequence length.
-     * @param tokenTypeIds optional one-dimensional segment ids aligned to the sequence dimension; non-null values are
-     * sliced to match the prepared sequence length.
-     * @param mmTokenTypeIds optional one-dimensional multimodal token type ids aligned to the sequence dimension;
-     * non-null values are sliced to match the prepared sequence length.
-     */
-    protected GenerationStepInputs prepareInputsForGeneration(int[] inputIds, Integer nextSequenceLength, PastKeyValues pastKeyValues, int[] attentionMask, int[] encoderAttentionMask, TensorRef inputsEmbeds, boolean firstIteration, int[] positionIds, int[] tokenTypeIds, int[] mmTokenTypeIds) {
-        return GenerationInputPreparer.prepareInputsForGeneration(config, inputIds, nextSequenceLength, pastKeyValues, attentionMask, encoderAttentionMask, inputsEmbeds, firstIteration, positionIds, tokenTypeIds, mmTokenTypeIds,
-                this::makeDenseTensorRef, lighter);
-    }
-
     protected abstract EmbedInput loadInputWeights();
     /** Loads output-head tensors directly in the TensorRef representation. */
     protected SampleOutputRef loadOutputWeightsRef() {
@@ -1076,7 +1069,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
 
     @Override
     public Response generate(UUID sessionId, PromptContext promptContext, GeneratorParameters generatorParameters,
-                                       GenerateEvent eventFired) {
+            GenerateEvent eventFired) {
         return DefaultCausalLanguageModel.local(this).generate(sessionId, promptContext, generatorParameters, eventFired);
     }
 

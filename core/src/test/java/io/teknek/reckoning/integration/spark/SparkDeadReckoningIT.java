@@ -81,9 +81,9 @@ class SparkDeadReckoningIT {
                                 .withLogProbs(true)
                                 .withTopLogProbs(5)
                                 .withTimeout(Duration.ofMinutes(10)),
-                        (next, nextRaw, nextCleaned, timing) -> {
-                            System.out.printf("[spark-progress] decode token=%d text=%s timing=%s%n",
-                                    next, nextCleaned.replace("\n", "\\n"), timing);
+                        (next, text) -> {
+                            System.out.printf("[spark-progress] decode token=%d text=%s%n",
+                                    next, text.replace("\n", "\\n"));
                             System.out.flush();
                         }, new LocalGenerationBackend(model));
             }

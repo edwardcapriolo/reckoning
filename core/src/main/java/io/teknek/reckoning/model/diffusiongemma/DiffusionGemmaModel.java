@@ -221,7 +221,7 @@ public final class DiffusionGemmaModel extends AbstractModel {
                         generatedTokens.add(token);
                         canvas.set(token, 0, position);
                         String raw = decodeTokens(new int[] { token }, false);
-                        eventFired.emit(token, raw, raw, elapsedMs(startNanos));
+                        eventFired.emit(token, raw);
                     }
                 }
             }

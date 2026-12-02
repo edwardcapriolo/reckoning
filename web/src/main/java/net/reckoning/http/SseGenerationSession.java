@@ -23,6 +23,7 @@ final class SseGenerationSession implements AutoCloseable {
     private final AtomicReference<State> state = new AtomicReference<>(State.OPEN);
     private volatile Thread worker;
     private volatile ScheduledFuture<?> heartbeat;
+    private final AtomicReference<Runnable> generationCancellation = new AtomicReference<>();
 
     SseGenerationSession(SseEmitter emitter, ScheduledExecutorService scheduler) {
         this.emitter = emitter;
@@ -44,6 +45,16 @@ final class SseGenerationSession implements AutoCloseable {
             }
         });
         worker = thread;
+    }
+
+    void attachGenerationCancellation(Runnable cancellation) {
+        if (state.get() == State.OPEN && generationCancellation.compareAndSet(null, cancellation)) {
+            if (state.get() != State.OPEN && generationCancellation.compareAndSet(cancellation, null)) {
+                cancellation.run();
+            }
+        } else {
+            cancellation.run();
+        }
     }
 
     boolean isOpen() {
@@ -88,6 +99,10 @@ final class SseGenerationSession implements AutoCloseable {
             Thread current = worker;
             if (current != null && current != Thread.currentThread()) {
                 current.interrupt();
+            }
+            Runnable cancellation = generationCancellation.getAndSet(null);
+            if (cancellation != null) {
+                cancellation.run();
             }
         }
     }

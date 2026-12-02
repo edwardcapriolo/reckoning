@@ -2,6 +2,7 @@ package io.teknek.reckoning.integration.qwen;
 
 import io.teknek.reckoning.JsonUtils;
 import io.teknek.reckoning.generator.GeneratedToken;
+import io.teknek.reckoning.generator.FinishReason;
 import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.GeneratorParameters;
 import io.teknek.reckoning.generator.Response;
@@ -68,7 +69,9 @@ class Qwen4bToolFixtureIT {
                      new GeneratorParameters().withTemperature(0.0f).withMaxTokens(128))) {
             IncrementalToolCallParser parser = model.getToolCallParser().incremental();
             List<ToolCall> streamedToolCalls = new ArrayList<>();
+            List<GeneratedToken> recordedTokens = new ArrayList<>();
             for (GeneratedToken token : stream) {
+                recordedTokens.add(token);
                 output.write(JsonUtils.om.writeValueAsString(Map.of(
                         "token", token.token(), "text", token.text())));
                 output.newLine();
@@ -87,6 +90,20 @@ class Qwen4bToolFixtureIT {
             System.out.println("response_text_with_special_tokens=" + response.responseTextWithSpecialTokens);
             System.out.println("response_tool_calls=" + response.toolCalls);
             System.out.println("streamed_tool_calls=" + streamedToolCalls);
+            org.junit.jupiter.api.Assertions.assertEquals(1, response.toolCalls.size());
+            org.junit.jupiter.api.Assertions.assertEquals(1, streamedToolCalls.size());
+            org.junit.jupiter.api.Assertions.assertEquals("get_weather", response.toolCalls.get(0).getName());
+            org.junit.jupiter.api.Assertions.assertEquals("get_weather", streamedToolCalls.get(0).getName());
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    response.toolCalls.get(0).getParameters(), streamedToolCalls.get(0).getParameters());
+
+            Response replayed = io.teknek.reckoning.model.GenerationReplay.replay(
+                    model, response.promptTokens, recordedTokens,
+                    new GeneratorParameters().withTemperature(0.0f).withMaxTokens(128));
+            org.junit.jupiter.api.Assertions.assertEquals(FinishReason.TOOL_CALLS, replayed.finishReason);
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    response.toolCalls.get(0).getParameters(), replayed.toolCalls.get(0).getParameters());
         }
     }
+
 }

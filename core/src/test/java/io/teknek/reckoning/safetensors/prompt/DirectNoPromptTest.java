@@ -24,8 +24,8 @@ public class DirectNoPromptTest {
             Response r = m.generate(UUID.randomUUID(), ctx, new GeneratorParameters().withSeed(43).withMaxTokens(15),
                     new GenerateEvent() {
                         @Override
-                        public void emit(int next, String nextRaw, String nextCleaned, float timing) {
-                            //System.out.println(nextRaw + " ");
+                        public void emit(int next, String text) {
+                            //System.out.println(text + " ");
                         }
                     });
             //Expected :1 is the next in the sequence. 2 is the next in the

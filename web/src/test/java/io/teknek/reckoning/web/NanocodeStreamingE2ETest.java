@@ -122,7 +122,7 @@ class NanocodeStreamingE2ETest {
                     }
                     secondPrompt.set(promptContext.getPrompt());
                     String finalText = "The grep result contains cat.";
-                    event.emit(0, finalText, finalText, 0.0f);
+            event.emit(0, finalText);
                     return new Response(finalText, finalText, FinishReason.STOP_TOKEN, 0, List.of(), 0, 0, List.of());
                 });
     }
@@ -136,7 +136,7 @@ class NanocodeStreamingE2ETest {
                 "tool",
                 "_call>",
                 generated.substring(toolStart + "<tool_call>".length()))) {
-            event.emit(token++, chunk, chunk, 0.0f);
+            event.emit(token++, chunk);
         }
     }
 

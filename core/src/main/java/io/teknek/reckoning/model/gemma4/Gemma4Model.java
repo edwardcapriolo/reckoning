@@ -13,6 +13,8 @@ import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.math.FloatConversions;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.llama.LlamaModel;
+import io.teknek.reckoning.model.AbstractModel;
+import io.teknek.reckoning.model.ReasoningParser;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelCollectives;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelContext;
 import io.teknek.reckoning.safetensors.Config;
@@ -394,7 +396,7 @@ public class Gemma4Model extends LlamaModel {
 
     @Override
     protected Response postProcessResponse(Response response) {
-        Gemma4ResponseParser.Parsed parsed = Gemma4ResponseParser.parse(
+        ReasoningParser.Parsed parsed = AbstractModel.reasoningParser(getConfig()).parse(
                 response.responseTextWithSpecialTokens,
                 response.responseText
         );

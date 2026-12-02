@@ -217,7 +217,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
                 generated.add(token);
                 firstTokenNanos = System.nanoTime() - startNanos;
                 String raw = decodeTokens(new int[] { token }, false);
-                eventFired.emit(token, raw, raw, elapsedMs(startNanos));
+                eventFired.emit(token, raw);
             }
             for (int step = 0; step < maxNewTokens; step++) {
                 if (generated.size() >= maxNewTokens || config.eosTokens.contains(generated.getLast())) {
@@ -231,7 +231,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
                     int token = (int) argMax.get(0, 0);
                     generated.add(token);
                     String raw = decodeTokens(new int[] { token }, false);
-                    eventFired.emit(token, raw, raw, elapsedMs(startNanos));
+                eventFired.emit(token, raw);
                     if (config.eosTokens.contains(token)) {
                         break;
                     }
@@ -454,7 +454,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
     private void emitToken(int token, List<Integer> generated, GenerateEvent eventFired, long startNanos) {
         generated.add(token);
         String raw = decodeTokens(new int[] { token }, false);
-        eventFired.emit(token, raw, raw, elapsedMs(startNanos));
+        eventFired.emit(token, raw);
     }
 
     private int tokenFromHiddenRowRef(TensorRef hidden, int row, float temperature, Random random) {

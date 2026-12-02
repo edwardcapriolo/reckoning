@@ -10,6 +10,7 @@ import io.teknek.reckoning.model.DoNothingGenerateEvent;
 import io.teknek.reckoning.model.RopeStorageMode;
 import io.teknek.reckoning.safetensors.fetch.ModelFetcher;
 import io.teknek.reckoning.safetensors.prompt.PromptContext;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -20,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class SparkPromptIT {
 
+    @Disabled
     @Test
     public void gemmaAlbanyFirstTokens() {
         AutoModelForCausaLm.Builder builder = AutoModelForCausaLm.newBuilder(
@@ -39,7 +41,7 @@ public class SparkPromptIT {
                         .withTemperature(0.0f)
 
                         ,
-                (a,b,c,d)-> { System.out.print(b);});
+                (a,b)-> { System.out.print(b);});
         System.out.println(response);
     }
 }

@@ -7,6 +7,8 @@ import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor.impl.FloatBufferTensor;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.ValueLayout;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +43,54 @@ class NativeOpsBatchDotProductTest {
         assertClose(expected, actual);
     }
 
+    @Test
+    void nativeBf16DotProductRowsHonorsLogicalOffsets() {
+        Allocator allocator = new Allocator();
+        TensorRef expectedInput = allocator.allocate(DType.BF16, TensorShape.of(1, 4));
+        TensorRef expectedWeights = allocator.allocate(DType.BF16, TensorShape.of(23, 4));
+        TensorRef expectedOutput = allocator.allocate(DType.F32, TensorShape.of(1, 24));
+        TensorRef actualInput = allocator.allocate(DType.BF16, TensorShape.of(1, 4));
+        TensorRef actualWeights = allocator.allocate(DType.BF16, TensorShape.of(23, 4));
+        TensorRef actualOutput = allocator.allocate(DType.F32, TensorShape.of(1, 24));
+        TensorRef actualRowOutput = allocator.allocate(DType.F32, TensorShape.of(1, 24));
+        try {
+            fillModel(expectedInput, 21);
+            fillModel(expectedWeights, 38);
+            fillModel(actualInput, 21);
+            fillModel(actualWeights, 38);
+
+            int inputBits = expectedInput.memorySegment().get(ValueLayout.JAVA_SHORT_UNALIGNED,
+                    expectedInput.memorySegmentOffset(expectedInput.shape().getOffset(0, 3))) & 0xffff;
+            int weightBits = expectedWeights.memorySegment().get(ValueLayout.JAVA_SHORT_UNALIGNED,
+                    expectedWeights.memorySegmentOffset(expectedWeights.shape().getOffset(1, 3))) & 0xffff;
+            assertEquals(expectedInput.get(0, 3), Float.intBitsToFloat(inputBits << 16));
+            assertEquals(expectedWeights.get(1, 3), Float.intBitsToFloat(weightBits << 16));
+
+            new NaiveOps().dotProductRows(expectedOutput, expectedInput, expectedWeights,
+                    3, 1, 1, 22, 0);
+            assertTrue(new NativeOps().dotProductRows(actualOutput, actualInput, actualWeights,
+                    3, 3, 1, 1, 22, 0).isRight());
+
+            assertEquals(expectedOutput.get(0, 0), actualOutput.get(0, 0), 0.08f);
+            BatchDotProduct rowOperation = new BatchDotProduct()
+                    .result(actualRowOutput).a(actualInput).b(actualWeights)
+                    .aColumnOffset(3).bColumnOffset(3).columnLength(1)
+                    .resultRowOffset(-1).bRowOffset(1).rowChunkSize(22).kernel(GemmKernel.ROW)
+                    .threading(Threading.PROVIDER);
+            assertTrue(new NativeOps().batchDotProduct(rowOperation).isRight());
+            assertEquals(expectedOutput.get(0, 1), actualRowOutput.get(0, 1), 0.08f);
+            assertEquals(expectedOutput.get(0, 0), actualRowOutput.get(0, 0), 0.08f);
+        } finally {
+            expectedInput.close();
+            expectedWeights.close();
+            expectedOutput.close();
+            actualInput.close();
+            actualWeights.close();
+            actualOutput.close();
+            actualRowOutput.close();
+        }
+    }
+
     private static BatchDotProduct operation(TensorRef result, TensorRef a, TensorRef b) {
         return new BatchDotProduct()
                 .result(result)
@@ -59,6 +109,14 @@ class NativeOpsBatchDotProductTest {
         for (int row = 0; row < tensor.shape().first(); row++) {
             for (int column = 0; column < tensor.shape().last(); column++) {
                 tensor.underlying().set(((row * 13 + column * 7 + seed) % 41 - 20) / 8.0f, row, column);
+            }
+        }
+    }
+
+    private static void fillModel(TensorRef tensor, int seed) {
+        for (int row = 0; row < tensor.shape().first(); row++) {
+            for (int column = 0; column < tensor.shape().last(); column++) {
+                tensor.underlying().set(((row * 17 + column * 31 + seed) % 257 - 128) / 64.0f, row, column);
             }
         }
     }

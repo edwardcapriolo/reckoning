@@ -2,6 +2,7 @@ package io.teknek.reckoning.generator;
 
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -32,6 +33,16 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
         return new GenerationStream();
     }
 
+    /** Collects a stream for internal callers that need a blocking result. */
+    public static Response collect(GenerationStream stream) {
+        try (stream) {
+            for (GeneratedToken ignored : stream) {
+                // Drain the stream before reading its terminal response.
+            }
+            return stream.result();
+        }
+    }
+
     /** Compatibility fallback for generator implementations without a direct backend stream. */
     public static GenerationStream start(Generator generator, UUID session, PromptContext promptContext,
             GeneratorParameters parameters) {
@@ -39,7 +50,7 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
         Thread worker = Thread.startVirtualThread(() -> {
             try {
                 Response response = generator.generate(session, promptContext, parameters,
-                        (token, raw, cleaned, timing) -> stream.emit(token, raw));
+                        (token, text) -> stream.emit(token, text));
                 stream.complete(response);
             } catch (Throwable failure) {
                 stream.fail(failure);
@@ -103,7 +114,14 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
                     }
                     if (event == END) {
                         ended = true;
-                        result.join();
+                        try {
+                            result.join();
+                        } catch (CompletionException failure) {
+                            if (failure.getCause() instanceof RuntimeException runtimeFailure) {
+                                throw runtimeFailure;
+                            }
+                            throw failure;
+                        }
                         return false;
                     }
                     next = (GeneratedToken) event;

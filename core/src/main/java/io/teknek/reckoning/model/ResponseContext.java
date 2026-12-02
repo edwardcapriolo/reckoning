@@ -24,7 +24,7 @@ public class ResponseContext {
     public void add(SamplerReturn samplerReturn, GenerateEvent event) {
         String decoded = add(samplerReturn);
         if (!abstractModel.isSpecialToken(samplerReturn.token)) {
-            event.emit(samplerReturn.token, decoded, decoded, 0);
+            event.emit(samplerReturn.token, decoded);
         }
     }
 

@@ -3,11 +3,13 @@ package io.teknek.reckoning.model;
 import com.google.common.base.Preconditions;
 import io.dropwizard.metrics5.Timer;
 import io.teknek.reckoning.generator.FinishReason;
+import io.teknek.reckoning.generator.GeneratedToken;
 import io.teknek.reckoning.generator.GeneratorParameters;
 import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.guided.LogitsProcessorFactory;
 import io.teknek.reckoning.guided.LogitsProcessorRef;
+import io.teknek.reckoning.toolcallparser.IncrementalToolCallParser;
 import io.teknek.reckoning.safetensors.prompt.PromptContext;
 import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor2.TensorRef;
@@ -68,88 +70,12 @@ public final class GenerationEngineRef {
      */
     public Response generate(AbstractModel model, GenerationBackendRef backend, UUID sessionId,
                              PromptContext promptContext, GeneratorParameters parameters, GenerateEvent eventFired) {
-        Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(backend, "backend");
-        Objects.requireNonNull(sessionId, "sessionId");
-        try (Timer.Context ignoredRequest = InferenceProfiler.timer(model.getMetricRegistry(), "generation.request").time();
-             AbstractModel.TensorPlanTraceScope ignoredTrace = model.openTensorPlanTrace(sessionId)) {
-            long generationStartNanos = System.nanoTime();
-            long timeToFirstTokenNanos = 0L;
-            ResponseContext responseContext = new ResponseContext(model);
-            Random random = parameters.seed.map(Random::new).orElseGet(Random::new);
-            Optional<LogitsProcessorRef> processor = LogitsProcessorFactory.createRef(model, parameters, sketchesSettings);
-            long[] encoded = model.encodeText(promptContext.getPrompt());
-            throwIfInterrupted();
-            if (encoded.length > 0 && encoded[0] == model.config.bosToken) {
-                encoded = Arrays.copyOfRange(encoded, 1, encoded.length);
+        Objects.requireNonNull(eventFired, "eventFired");
+        try (GenerationStream stream = generateStream(model, backend, sessionId, promptContext, parameters)) {
+            for (GeneratedToken token : stream) {
+                eventFired.emit(token.token(), token.text());
             }
-            int ntokens = parameters.ntokens.orElse(model.config.contextLength);
-            Preconditions.checkArgument(encoded.length < model.config.contextLength && encoded.length < ntokens,
-                    "Prompt exceeds ntokens");
-            if (ntokens > model.config.contextLength) {
-                throw new GenerationException(String.format("ntokens %d exceed config length %d", ntokens,
-                        model.config.contextLength));
-            }
-            int[] promptTokens = model.constructPromptTokens(encoded);
-            int promptTokenCount = promptTokens.length;
-            try (TensorRef logits = allocateLogits(model);
-                 TensorRef argMaxScratch = allocateArgMaxScratch(model);
-                 GenerationBackendRef.GenerationSessionRef session = backend.openRef(sessionId, promptTokens, parameters)) {
-                GenerationCursor cursor = GenerationCursor.from(promptTokens, session.prefixLength());
-                TensorRef prefillOutput;
-                try (Timer.Context ignoredPrefill = InferenceProfiler.timer(model.getMetricRegistry(), "generation.prefill").time()) {
-                    prefillOutput = session.prefill(cursor);
-                }
-                model.emitGenerationDebug(new AbstractModel.GenerationDebugEvent(
-                        AbstractModel.GenerationDebugEventType.AFTER_PROMPT_PREFILL,
-                        promptTokens, cursor.prefixLength(), cursor.startPosition(),
-                        cursor.tokensToProcess().length));
-                SamplerReturn nextSample;
-                try (TensorRef output = prefillOutput;
-                     Timer.Context ignoredSample = InferenceProfiler.timer(model.getMetricRegistry(), "generation.first_sample").time()) {
-                    if (output.shape().first() > 1) {
-                        try (TensorRef sampleOutput = output.slice((int) output.shape().first() - 1)) {
-                            nextSample = sample(model, parameters, sampleOutput, logits, argMaxScratch, responseContext,
-                                    random, processor);
-                        }
-                    } else {
-                        nextSample = sample(model, parameters, output, logits, argMaxScratch, responseContext, random,
-                                processor);
-                    }
-                }
-                int next = nextSample.token;
-                responseContext.add(nextSample, eventFired);
-                timeToFirstTokenNanos = System.nanoTime() - generationStartNanos;
-                model.getMetricRegistry().timer("generation.time_to_first_token").update(timeToFirstTokenNanos,
-                        TimeUnit.NANOSECONDS);
-                Optional<Response> firstStop = maybeStopAfterToken(model, parameters, responseContext, promptTokenCount,
-                        next, generationStartNanos, timeToFirstTokenNanos);
-                if (firstStop.isPresent()) {
-                    return withGenerationTiming(model, firstStop.get(), generationStartNanos, timeToFirstTokenNanos);
-                }
-                for (int i = cursor.decodeStartPosition(); i < ntokens; i++) {
-                    throwIfInterrupted();
-                    SamplerReturn current;
-                    try (Timer.Context ignoredDecode = InferenceProfiler.timer(model.getMetricRegistry(), "generation.decode").time();
-                         TensorRef output = session.decode(next, i)) {
-                        try (Timer.Context ignoredDecodeSample = InferenceProfiler.timer(model.getMetricRegistry(), "generation.decode_sample").time()) {
-                            current = sample(model, parameters, output, logits, argMaxScratch, responseContext, random, processor);
-                        }
-                    }
-                    next = current.token;
-                    session.afterDecode();
-                    responseContext.add(current, eventFired);
-                    Optional<Response> stop = maybeStopAfterToken(model, parameters, responseContext, promptTokenCount,
-                            next, generationStartNanos, timeToFirstTokenNanos);
-                    if (stop.isPresent()) {
-                        return withGenerationTiming(model, stop.get(), generationStartNanos, timeToFirstTokenNanos);
-                    }
-                }
-            }
-            return withGenerationTiming(model, model.postProcessResponse(new Response(
-                    responseContext.responseText.toString(), responseContext.responseTextWithSpecialTokens.toString(),
-                    FinishReason.MAX_TOKENS, promptTokenCount, responseContext.generatedTokens, 0, 0,
-                    responseContext.samplerReturnList)), generationStartNanos, timeToFirstTokenNanos);
+            return stream.result();
         }
     }
 
@@ -186,6 +112,7 @@ public final class GenerationEngineRef {
                                              GenerationStream stream) {
         long start = System.nanoTime();
         ResponseContext context = new ResponseContext(model);
+        IncrementalToolCallParser toolParser = model.getToolCallParser().incremental();
         Random random = parameters.seed.map(Random::new).orElseGet(Random::new);
         Optional<LogitsProcessorRef> processor = LogitsProcessorFactory.createRef(model, parameters, sketchesSettings);
         long[] encoded = model.encodeText(promptContext.getPrompt());
@@ -196,6 +123,10 @@ public final class GenerationEngineRef {
         int ntokens = parameters.ntokens.orElse(model.config.contextLength);
         Preconditions.checkArgument(encoded.length < model.config.contextLength && encoded.length < ntokens,
                 "Prompt exceeds ntokens");
+        if (ntokens > model.config.contextLength) {
+            throw new GenerationException(String.format("ntokens %d exceed config length %d", ntokens,
+                    model.config.contextLength));
+        }
         int[] promptTokens = model.constructPromptTokens(encoded);
         int promptLength = promptTokens.length;
 
@@ -215,11 +146,14 @@ public final class GenerationEngineRef {
                 }
             }
             int next = sample.token;
-            stream.emit(sample.token, context.add(sample));
+            String text = context.add(sample);
+            if (toolParser != null) toolParser.accept(text);
+            stream.emit(sample.token, text);
             long ttft = System.nanoTime() - start;
-            Optional<Response> stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft);
+            Optional<Response> stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft,
+                    toolParser);
             if (stop.isPresent()) {
-                return withGenerationTiming(model, stop.get(), start, ttft);
+                return stop.get();
             }
             for (int position = cursor.decodeStartPosition(); position < ntokens; position++) {
                 throwIfInterrupted();
@@ -228,17 +162,21 @@ public final class GenerationEngineRef {
                 }
                 next = sample.token;
                 session.afterDecode();
-                stream.emit(sample.token, context.add(sample));
-                stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft);
+                text = context.add(sample);
+                if (toolParser != null) toolParser.accept(text);
+                stream.emit(sample.token, text);
+                stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft, toolParser);
                 if (stop.isPresent()) {
-                    return withGenerationTiming(model, stop.get(), start, ttft);
+                    return stop.get();
                 }
             }
         }
-        return withGenerationTiming(model, model.postProcessResponse(new Response(
+        Response response = new Response(
                 context.responseText.toString(), context.responseTextWithSpecialTokens.toString(),
                 FinishReason.MAX_TOKENS, promptLength, context.generatedTokens, 0, 0,
-                context.samplerReturnList)), start, 0);
+                context.samplerReturnList);
+        if (toolParser != null && !toolParser.calls().isEmpty()) response = response.copyWithToolCalls(toolParser.calls());
+        return withGenerationTiming(model, model.postProcessResponse(response), start, 0);
     }
 
     private TensorRef prefill(AbstractModel model, GenerationBackendRef.GenerationSessionRef session,
@@ -256,29 +194,33 @@ public final class GenerationEngineRef {
     }
 
     private Optional<Response> maybeStopAfterToken(AbstractModel model, GeneratorParameters parameters,
-                                                   ResponseContext context, int promptLength, int next, long start, long ttft) {
+                                                   ResponseContext context, int promptLength, int next, long start, long ttft,
+                                                   IncrementalToolCallParser toolParser) {
         if (parameters.maxTokens.isPresent() && context.generatedTokens.size() >= parameters.maxTokens.get()) {
-            return Optional.of(buildTimedResponse(model, FinishReason.MAX_TOKENS, promptLength, context, start, ttft));
+            return Optional.of(buildTimedResponse(model, FinishReason.MAX_TOKENS, promptLength, context, start, ttft, toolParser));
         }
         if (parameters.guidedChoice.isPresent() && parameters.guidedChoice.get().contains(context.responseText.toString())) {
-            return Optional.of(buildTimedResponse(model, FinishReason.STOP_TOKEN, promptLength, context, start, ttft));
+            return Optional.of(buildTimedResponse(model, FinishReason.STOP_TOKEN, promptLength, context, start, ttft, toolParser));
         }
         Optional<Response> stop = model.stopWords(parameters, context, promptLength);
         if (stop.isPresent())
             return Optional.of(model.postProcessResponse(withGenerationTiming(model, stop.get(), start, ttft)));
-        Optional<Response> tools = model.getToolCallParser().shouldEndTurn(context, promptLength);
-        if (tools.isPresent())
-            return Optional.of(model.postProcessResponse(withGenerationTiming(model, tools.get(), start, ttft)));
-        return model.config.eosTokens.contains(next)
-                ? Optional.of(buildTimedResponse(model, FinishReason.STOP_TOKEN, promptLength, context, start, ttft))
-                : Optional.empty();
+        if (model.config.eosTokens.contains(next)) {
+            FinishReason reason = toolParser != null && !toolParser.calls().isEmpty()
+                    ? FinishReason.TOOL_CALLS : FinishReason.STOP_TOKEN;
+            return Optional.of(buildTimedResponse(model, reason, promptLength, context, start, ttft, toolParser));
+        }
+        return Optional.empty();
     }
 
     private Response buildTimedResponse(AbstractModel model, FinishReason reason, int promptLength,
-                                        ResponseContext context, long start, long ttft) {
-        return model.postProcessResponse(withGenerationTiming(model, new Response(context.responseText.toString(),
+                                        ResponseContext context, long start, long ttft,
+                                        IncrementalToolCallParser toolParser) {
+        Response response = new Response(context.responseText.toString(),
                 context.responseTextWithSpecialTokens.toString(), reason, promptLength, context.generatedTokens, 0, 0,
-                context.samplerReturnList), start, ttft));
+                context.samplerReturnList);
+        if (toolParser != null && !toolParser.calls().isEmpty()) response = response.copyWithToolCalls(toolParser.calls());
+        return model.postProcessResponse(withGenerationTiming(model, response, start, ttft));
     }
 
     private Response withGenerationTiming(AbstractModel model, Response response, long start, long ttft) {

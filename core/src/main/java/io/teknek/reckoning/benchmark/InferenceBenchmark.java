@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.JsonUtils;
 import io.teknek.reckoning.generator.GeneratorParameters;
+import io.teknek.reckoning.generator.GeneratedToken;
+import io.teknek.reckoning.generator.GenerationStream;
 import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.AbstractModel;
@@ -13,8 +15,6 @@ import io.teknek.reckoning.model.AutoModelConfig;
 import io.teknek.reckoning.model.DefaultCausalLanguageModel;
 import io.teknek.reckoning.model.AutoModelForCausaLm;
 import io.teknek.reckoning.model.CausalLanguageModel;
-import io.teknek.reckoning.model.DoNothingGenerateEvent;
-import io.teknek.reckoning.model.GenerateEvent;
 import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.model.tensorparallel.GossipParallelMembership;
 import io.teknek.reckoning.model.tensorparallel.GossipParallelSettings;
@@ -236,8 +236,20 @@ public final class InferenceBenchmark {
                 parameters.withSeed(options.seed);
             }
             applyGuidance(benchmarkCase, parameters);
-            GenerateEvent generateEvent = responseEvent(options, runner.modelName(), benchmarkCase, turn + 1, warmup);
-            Response response = runner.generate(UUID.randomUUID(), promptContext, parameters, generateEvent);
+            Response response;
+            try (GenerationStream stream = runner.generateStream(UUID.randomUUID(), promptContext, parameters)) {
+                if (options.printResponse && !warmup) {
+                    for (GeneratedToken token : stream) {
+                        System.out.print(token.text());
+                        System.out.flush();
+                    }
+                } else {
+                    for (GeneratedToken ignored : stream) {
+                        // Drain the stream before collecting its terminal response.
+                    }
+                }
+                response = stream.result();
+            }
             if (options.printResponse && !warmup) {
                 System.out.println();
                 System.out.println("[reckoning-response-end]");
@@ -292,31 +304,13 @@ public final class InferenceBenchmark {
         }
     }
 
-    private static GenerateEvent responseEvent(Options options, String model, BenchmarkCase benchmarkCase, int turn,
-            boolean warmup) {
-        if (!options.printResponse || warmup) {
-            return new DoNothingGenerateEvent();
-        }
-        System.out.printf("[reckoning-response] model=%s case=%s turn=%d%n", model, benchmarkCase.id, turn);
-        return new StreamingGenerateEvent();
-    }
-
-    private static final class StreamingGenerateEvent implements GenerateEvent {
-        @Override
-        public void emit(int next, String nextRaw, String nextCleaned, float timing) {
-            System.out.print(nextCleaned);
-            System.out.flush();
-        }
-    }
-
     /** Common generation surface used by single-model and local tensor-parallel benchmark modes. */
     private interface ReckoningRunner extends AutoCloseable {
         String modelName();
 
         Optional<PromptSupport> promptSupport();
 
-        Response generate(UUID sessionId, PromptContext promptContext, GeneratorParameters parameters,
-                GenerateEvent generateEvent);
+        GenerationStream generateStream(UUID sessionId, PromptContext promptContext, GeneratorParameters parameters);
 
         void printRuntime();
 
@@ -351,9 +345,9 @@ public final class InferenceBenchmark {
         }
 
         @Override
-        public Response generate(UUID sessionId, PromptContext promptContext, GeneratorParameters parameters,
-                GenerateEvent generateEvent) {
-            return model.generate(sessionId, promptContext, parameters, generateEvent);
+        public GenerationStream generateStream(UUID sessionId, PromptContext promptContext,
+                GeneratorParameters parameters) {
+            return model.generateStream(sessionId, promptContext, parameters);
         }
 
         @Override
@@ -562,9 +556,9 @@ public final class InferenceBenchmark {
         }
 
         @Override
-        public Response generate(UUID sessionId, PromptContext promptContext, GeneratorParameters parameters,
-                GenerateEvent generateEvent) {
-            return group.generate(sessionId, coordinatorModel, promptContext, parameters, generateEvent);
+        public GenerationStream generateStream(UUID sessionId, PromptContext promptContext,
+                GeneratorParameters parameters) {
+            return group.generateStream(sessionId, coordinatorModel, promptContext, parameters);
         }
 
         @Override
