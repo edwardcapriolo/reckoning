@@ -106,7 +106,7 @@ else
 # Non‑Windows: just produce a static archive for GPU bits too
 $(LIB2): $(OBJS2)
 	mkdir -p $(LIB_DIR)
-	$(CC) $(LDFLAGS2) -o $(LIB2) $^
+	$(CC) -o $(LIB2) $^ $(LDFLAGS2)
 
 endif
 

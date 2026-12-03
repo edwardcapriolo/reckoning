@@ -3,6 +3,8 @@ package io.teknek.reckoning.tensor2;
 import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor.TensorShape;
+import io.teknek.reckoning.tensor.operations.RuntimeSupport;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -18,6 +20,9 @@ class Tensor2LighterDotProductF32Bf16FuzzTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("casesAndCandidates")
     void f32InputBf16WeightsMatchNaive(Case c, Candidate candidate, GemmKernel kernel) {
+        // Native F32xBF16 GEMM is currently implemented only for ARM NEON.
+        Assumptions.assumeTrue(!"SIMD".equals(candidate.name()) || !RuntimeSupport.isX86(),
+                "Native F32xBF16 GEMM is not implemented on x86 yet");
         Lighter expected = new Lighter(new MetricRegistry(), Map.of(TensorProviderKind.NAIVE, new NaiveOps()));
         Lighter actual = candidate.lighter();
         try (TensorRef expectedInput = expected.allocate(DType.F32, TensorShape.of(c.inputRows(), c.columns()));
