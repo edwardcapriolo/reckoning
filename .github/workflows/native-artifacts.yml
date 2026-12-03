@@ -18,15 +18,15 @@ jobs:
           - name: linux-glibc-x86_64
             runner: ubuntu-24.04
             classifier: linux-x86_64
-            test_args: -Dtest=NativeSimdTensorOpsFuzzParityTest,NativeSimdQwenTpShapeTest -Dsurefire.failIfNoSpecifiedTests=false
+          - name: linux-glibc-aarch64
+            runner: ubuntu-24.04-arm
+            classifier: linux-aarch_64
           - name: macos-aarch64
             runner: macos-15
             classifier: osx-aarch_64
-            test_args: -DskipTests
           - name: macos-x86_64
-            runner: macos-13
+            runner: macos-15-intel
             classifier: osx-x86_64
-            test_args: -DskipTests
 
     steps:
       - name: Check out sources
@@ -54,7 +54,6 @@ jobs:
         run: |
           mvn -B -pl native -am \
             -Djni.classifier=${{ matrix.native.classifier }} \
-            ${{ matrix.native.test_args }} \
             package
 
       - name: Prepare artifact files
@@ -66,6 +65,9 @@ jobs:
           fi
           if [ -f native/target/native-smoke-test.log ]; then
             cp native/target/native-smoke-test.log native-release/${{ matrix.native.name }}/
+          fi
+          if [ -f native/target/tensor2-fuzzer-timings.csv ]; then
+            cp native/target/tensor2-fuzzer-timings.csv native-release/${{ matrix.native.name }}/
           fi
 
       - name: Upload artifact
@@ -91,7 +93,6 @@ jobs:
         run: |
           mvn -B -pl native -am \
             -Djni.classifier=linux-musl-x86_64 \
-            -DskipTests \
             package
 
       - name: Prepare artifact files
@@ -103,6 +104,9 @@ jobs:
           fi
           if [ -f native/target/native-smoke-test.log ]; then
             cp native/target/native-smoke-test.log native-release/linux-musl-x86_64/
+          fi
+          if [ -f native/target/tensor2-fuzzer-timings.csv ]; then
+            cp native/target/tensor2-fuzzer-timings.csv native-release/linux-musl-x86_64/
           fi
 
       - name: Upload artifact
