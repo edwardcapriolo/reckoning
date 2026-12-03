@@ -3,8 +3,6 @@ name: Native Artifacts
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'pre-release-*'
 
 permissions:
   contents: write
@@ -22,8 +20,12 @@ jobs:
             classifier: linux-x86_64
             test_args: -Dtest=NativeSimdTensorOpsFuzzParityTest,NativeSimdQwenTpShapeTest -Dsurefire.failIfNoSpecifiedTests=false
           - name: macos-aarch64
-            runner: macos-14
+            runner: macos-15
             classifier: osx-aarch_64
+            test_args: -DskipTests
+          - name: macos-x86_64
+            runner: macos-13
+            classifier: osx-x86_64
             test_args: -DskipTests
 
     steps:
