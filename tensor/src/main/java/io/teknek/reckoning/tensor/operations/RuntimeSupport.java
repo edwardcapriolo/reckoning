@@ -23,7 +23,7 @@ public class RuntimeSupport {
     }
 
     public static boolean isX86() {
-        return Arch.contains("x86");
+        return Arch.contains("x86") || Arch.contains("amd64");
     }
 
     public static boolean isArm() {
