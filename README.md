@@ -59,11 +59,7 @@ Generation:
 - [Guided generation](core/guided_generation.md) Explains guided choice, guided regex, guided JSON, sketches-core, and the FSA/token masking flow
 - [Guided decoding overview](core/guided_decoding_real_inference_engine.md) A narrative walkthrough of guided decoding and how it moves Reckoning toward a full inference-engine feature set
 - [No-black-box AI for Spring developers](spring-ai-reckoning/no_black_box_java_ai.md) Positions Reckoning with Spring AI for Java-first local prototyping
-- [Prefix cache](core/PrefixCache.md) Describes how to get the most benefits from the prefix cache
-- [Shared KV block cache plan](core/shared_kv_block_cache_plan.md) Plans KVCache2 shared immutable blocks, leases, and disk prefix persistence boundaries
-- [Prefix cache MSE TurboQuant](core/prefix_cache_turboquant.md) Documents experimental compressed prefix snapshots and tradeoffs
-- [KV TurboQuant](core/KVTurboQuant.md) Plans first-class TurboQuant KVCache2 committed-block storage and attention integration
-- [KVCache2 roadmap](core/KVCache2Roadmap.md) Tracks configurable KV precision, automatic prefix caching, and disk-backed KV2 work
+- [KV cache](core/KVCache.md) Current KVCache2, prefix-cache, TurboQuant, disk-storage, and FULL/SLIDING group design
 - [Tensor parallel guide](core/TensorParallelGuide.md) Explains how to enable tensor-parallel generation for Gemma2
 - [Tensor parallel developer notes](core/TensorParallelDeveloper.md) Details the implementation changes behind tensor parallelism
 - [GKE Qwen TP8 runbook](charts/reckoning-tp/GKE_QWEN_TP8.md) Shows the Helm/GKE setup for Qwen3 0.6B with shared Filestore cache
@@ -250,7 +246,7 @@ KvBufferCache can be sized in bytes. By default it uses in-memory tensor allocat
 disk-backed memory-mapped active KV pages via `KvBufferCacheSettings(File)`. Disk-backed pages now clean up on
 `KvBuffer.close()` by default, and a daemon sweeper removes stale orphaned `.page` files from the working directory.
 
-Disk-backed KV pages are active storage, not a persistent prefix cache. See [Disk KV Backend](core/DiskKvBackend.md) for
+Disk-backed KV pages are active storage, not a persistent prefix cache. See [KV cache](core/KVCache.md) for
 configuration, cleanup behavior, metrics, and the prefix-cache boundary.
 
 

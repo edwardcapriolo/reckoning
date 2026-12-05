@@ -16,7 +16,7 @@
 ## First Files To Read
 
 - Start with `README.md`, root `pom.xml`, and the module POM for the area you touch.
-- Existing high-value docs are under `core/`: `inference_flow.md`, `PrefixCache.md`, `generator_sampling.md`, `tool_parser.md`, and `gemma4_support.md`.
+- Existing high-value docs are under `core/`: `inference_flow.md`, `KVCache.md`, `generator_sampling.md`, `tool_parser.md`, and `gemma4_support.md`.
 - `grace/README.md` explains the newer tokenizer path; do not assume the older core tokenizer behavior is authoritative.
 
 ## Build And Test Commands
@@ -63,7 +63,7 @@
 
 ## Prefix Cache
 
-- Read `core/PrefixCache.md` before changing prefix-cache behavior.
+- Read `core/KVCache.md` before changing KV-cache or prefix-cache behavior.
 - Keep separate the mechanical invariants from output equivalence. Mechanical invariants: block-aligned hits, suffix prompt tokens keep original positions, decode starts after full prompt length, and copied KV rows round-trip.
 - Do not treat generated text mismatch between cold and cache-hit paths as a prefix-cache bug unless split-prefill equivalence is already proven for that model/tensor-provider configuration.
 - `GenerationCursorTest` protects decode-start/token-budget math. `KvBufferCachePrefixTest` protects KV store/lookup/copy value round trips.

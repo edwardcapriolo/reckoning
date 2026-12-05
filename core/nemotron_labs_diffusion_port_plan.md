@@ -383,7 +383,7 @@ Acceptance:
 
 ### Slice 11: TurboQuant Prefix Cache Safety
 
-- Review `core/PrefixCache.md` and TurboQuant prefix-cache docs before changing behavior.
+- Review `core/KVCache.md` before changing KV-cache or TurboQuant behavior.
 - First validate ordinary KV prefix-cache mechanics for Nemotron AR mode: block-aligned hits, suffix positions, cache row round trips, and decode start position.
 - Then evaluate TurboQuant prefix cache separately; do not enable it by default until cache row numeric drift and generation behavior are understood.
 - For diffusion, verify whether prefix cache applies only to the causal context/prompt portion, not mutable mask-token blocks that are re-denoised.

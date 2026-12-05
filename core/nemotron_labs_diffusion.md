@@ -244,9 +244,7 @@ This is a memory-capacity feature first. It compresses immutable committed KV bl
 
 Related docs:
 
-- [KV TurboQuant Plan](KVTurboQuant.md)
-- [KVCache2 Roadmap](KVCache2Roadmap.md)
-- [Prefix Cache MSE TurboQuant](prefix_cache_turboquant.md)
+- [KV cache](KVCache.md)
 
 ## Benchmarks
 
@@ -283,8 +281,7 @@ Profile lines to watch:
 
 - [Nemotron Labs Diffusion Port Plan](nemotron_labs_diffusion_port_plan.md)
 - [Benchmarking](benchmarking.md)
-- [KV TurboQuant Plan](KVTurboQuant.md)
-- [KVCache2 Roadmap](KVCache2Roadmap.md)
+- [KV cache](KVCache.md)
 - [DiffusionGemma Support Map](diffusion_gemma_support.md)
 - `benchmarks/run-nemotron-ar-q4-benchmark.sh`
 - `benchmarks/run-nemotron-diffusion-q4-benchmark.sh`
