@@ -22,6 +22,7 @@ Generation:
 - gpt2
 - granitemoehybrid / Granite 4.0
 - nemotron_labs_diffusion / Nemotron Labs Diffusion
+- HTToken / spark 2.6
 
 ### Release Notes
 
