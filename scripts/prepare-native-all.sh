@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Download native artifacts produced by native-artifacts.yml and stage them for native-all.
 # Required: GH_TOKEN or GITHUB_TOKEN with Actions artifact read access.
-# Optional: RECKONING_REPOSITORY, RECKONING_SHA, RECKONING_NATIVE_RUN_ID, NATIVE_ALL_STAGE
+# Optional: RECKONING_REPOSITORY, NATIVE_ALL_STAGE
 
 GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 if [[ -z "${GH_TOKEN}" ]]; then
@@ -12,8 +12,6 @@ if [[ -z "${GH_TOKEN}" ]]; then
 fi
 
 repository="${RECKONING_REPOSITORY:-edwardcapriolo/reckoning}"
-sha="${RECKONING_SHA:-$(git rev-parse HEAD)}"
-workflow="native-artifacts.yml"
 stage="${NATIVE_ALL_STAGE:-native-all/target/native-all-staged}"
 api="https://api.github.com/repos/${repository}"
 tmp="$(mktemp -d)"
@@ -28,22 +26,13 @@ api_get() {
     -H "$auth_header" -H "$accept_header" "$1"
 }
 
-if [[ -n "${RECKONING_NATIVE_RUN_ID:-}" ]]; then
-  run_id="$RECKONING_NATIVE_RUN_ID"
-else
-  runs_json="$(api_get "${api}/actions/workflows/${workflow}/runs?head_sha=${sha}&status=success&per_page=20")"
-  run_id="$(printf '%s' "$runs_json" | python3 -c '
-import json, sys
-runs = json.load(sys.stdin).get("workflow_runs", [])
-print(runs[0]["id"] if runs else "")
-')"
-  if [[ -z "$run_id" ]]; then
-    printf 'No successful %s run found for %s\n' "$workflow" "$sha" >&2
-    exit 1
-  fi
+run_id="${RECKONING_NATIVE_RUN_ID:-}"
+if [[ -z "$run_id" ]]; then
+  printf '%s\n' "RECKONING_NATIVE_RUN_ID is required" >&2
+  exit 2
 fi
 
-printf 'Using native artifact run %s for %s\n' "$run_id" "$sha"
+printf 'Using native artifact run %s\n' "$run_id"
 
 artifacts_json="$(api_get "${api}/actions/runs/${run_id}/artifacts?per_page=100")"
 printf '%s' "$artifacts_json" > "$tmp/artifacts.json"
