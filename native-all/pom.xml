@@ -7,7 +7,7 @@
   <parent>
     <groupId>io.teknek.reckoning</groupId>
     <artifactId>reckoning-parent</artifactId>
-    <version>0.0.18</version>
+    <version>0.0.19-SNAPSHOT</version>
   </parent>
   <artifactId>native-all</artifactId>
   <name>native-all</name>
