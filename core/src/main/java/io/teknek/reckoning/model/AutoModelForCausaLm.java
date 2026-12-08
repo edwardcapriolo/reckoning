@@ -840,22 +840,6 @@ public class AutoModelForCausaLm {
             };
         }
 
-        private int multiplierSplitSize(TensorProviderKind kind, double multiplier, boolean configuredOverride) {
-            int rawSplitSize = Math.max(1, (int) Math.round(Runtime.getRuntime().availableProcessors() * multiplier));
-            int splitSize = rawSplitSize;
-            if (kind == TensorProviderKind.SIMD) {
-                splitSize = roundUp(splitSize, SIMD_PARALLEL_SPLIT_ALIGNMENT);
-                if (configuredOverride) {
-                    warnIfPoorSimdSplitSize("multiplier override", rawSplitSize, splitSize);
-                }
-                return splitSize;
-            }
-            if (kind == TensorProviderKind.PANAMA) {
-                return roundUp(splitSize, PANAMA_PARALLEL_SPLIT_ALIGNMENT);
-            }
-            return splitSize;
-        }
-
         private void warnIfPoorSimdSplitSize(String source, int requestedSplitSize, int effectiveSplitSize) {
             if (requestedSplitSize % SIMD_PARALLEL_SPLIT_ALIGNMENT == 0) {
                 return;
@@ -864,11 +848,7 @@ public class AutoModelForCausaLm {
                     source, requestedSplitSize, SIMD_PARALLEL_SPLIT_ALIGNMENT, SIMD_PARALLEL_SPLIT_ALIGNMENT,
                     effectiveSplitSize);
         }
-
-        private static int roundUp(int value, int alignment) {
-            return ((value + alignment - 1) / alignment) * alignment;
-        }
-
+        
         public ModelFetcher resolveModelFetcherForLoad() {
             fetch.setDownload(download);
             if (quantizeOnDemand.isEmpty()) {

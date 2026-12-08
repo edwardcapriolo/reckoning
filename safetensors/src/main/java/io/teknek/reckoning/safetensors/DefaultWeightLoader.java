@@ -286,7 +286,9 @@ public class DefaultWeightLoader implements WeightLoader {
                 //this looks suspicious
                 next = next == null ? it.next() : next;
                 TensorInfo info = next.getValue();
-                LOGGER.debug("Tensor {} {} {} limit {}", next.getKey(), info.dataOffsets[0], info.dataOffsets[1], limit);
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("Tensor {} {} {} limit {}", next.getKey(), info.dataOffsets[0], info.dataOffsets[1], limit);
+                }
                 if (info.dataOffsets[1] < limit) {
                     tensors.add(next.getKey());
                     tensorsSplit++;
@@ -296,7 +298,9 @@ public class DefaultWeightLoader implements WeightLoader {
                     info.dataOffsets[0] -= lastSplitOffset;
                     info.dataOffsets[1] -= lastSplitOffset;
 
-                    LOGGER.debug("Adding tensor {} to split {}-{}", next.getKey(), info.dataOffsets[0], info.dataOffsets[1]);
+                    if (LOGGER.isDebugEnabled()) {
+                        LOGGER.debug("Adding tensor {} to split {}-{}", next.getKey(), info.dataOffsets[0], info.dataOffsets[1]);
+                    }
                     next = null;
                 } else {
                     // Split large tensors up (they will be reassembled in the Weights class)
@@ -312,26 +316,27 @@ public class DefaultWeightLoader implements WeightLoader {
                         info.dataOffsets[0] -= lastSplitOffset;
                         info.dataOffsets[1] -= lastSplitOffset;
 
-                            long offset = info.dataOffsets[0];
-                            long relativeEnd = info.dataOffsets[1];
-                            long length = relativeEnd - offset;
+                        long offset = info.dataOffsets[0];
+                        long relativeEnd = info.dataOffsets[1];
+                        long length = relativeEnd - offset;
 
                         // Chunk size needs to be a multiple of the column size
                         long chunkSize = maxSplitBytes - (maxSplitBytes % bytesPerColumn);
                         int chunk = 0;
                         boolean added = false;
                         while (length > 0) {
-                                long chunkEnd = Math.min(offset + chunkSize, relativeEnd);
+                            long chunkEnd = Math.min(offset + chunkSize, relativeEnd);
                             String chunkName = next.getKey() + "-part-" + chunk++;
-                            LOGGER.debug(
-                                    "Adding chunk {} to split {}-{} {}",
-                                    chunkName,
-                                    offset,
-                                    chunkEnd,
-                                    Ints.checkedCast(chunkEnd - offset)
-                            );
-                                splits.put(List.of(lastSplitOffset + offset, lastSplitOffset + chunkEnd),
-                                        List.of(chunkName));
+                            if (LOGGER.isDebugEnabled()){
+                                LOGGER.debug(
+                                        "Adding chunk {} to split {}-{} {}",
+                                        chunkName,
+                                        offset,
+                                        chunkEnd,
+                                        Ints.checkedCast(chunkEnd - offset)
+                                );
+                            }
+                            splits.put(List.of(lastSplitOffset + offset, lastSplitOffset + chunkEnd), List.of(chunkName));
 
                             // Add TensorInfo for the chunk
                             if (info.shape.length != 2){
@@ -364,11 +369,15 @@ public class DefaultWeightLoader implements WeightLoader {
             if (tensorsSplit <= 0){
                 throw new RuntimeException(" no tensors to split");
             }
-            LOGGER.debug("Adding split {}-{} with {} tensors of {}", startOffset, endOffset, tensors.size(), tensorsSplit);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Adding split {}-{} with {} tensors of {}", startOffset, endOffset, tensors.size(), tensorsSplit);
+            }
             if (!tensors.isEmpty()) {
                 splits.put(List.of(startOffset, endOffset), new ArrayList<>(tensors));
             }
-            if (endOffset > lastSplitOffset) lastSplitOffset = endOffset;
+            if (endOffset > lastSplitOffset) {
+                lastSplitOffset = endOffset;
+            }
         }
 
         assert tensorsInFile == tensorsSplit : "Not all tensors were split: " + tensorsSplit + " != " + tensorsInFile;
@@ -520,10 +529,7 @@ public class DefaultWeightLoader implements WeightLoader {
             } catch (IOException e){
                 LOGGER.warn("issue during close", e);
             }
-
         }
-
-        //this.index = null;
         this.allTensorInfoMap.clear();
         this.weightMap.clear();
         this.fileMap.clear();
