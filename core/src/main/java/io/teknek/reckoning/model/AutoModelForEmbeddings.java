@@ -41,7 +41,7 @@ public final class AutoModelForEmbeddings {
         }
 
         @Override
-        protected AbstractModel newModel(String modelType, AbstractModel.InferenceType inferenceType, Config config,
+        public AbstractModel newModel(String modelType, AbstractModel.InferenceType inferenceType, Config config,
                 WeightLoader weightLoader, PreTrainedTokenizer tokenizer) {
             return super.newModel(modelType, AbstractModel.InferenceType.FULL_EMBEDDING, config, weightLoader, tokenizer);
         }

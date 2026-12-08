@@ -32,8 +32,8 @@ import io.teknek.reckoning.tensorlib.PlannedTensorRef;
 
 /** Initial Spark model shell; Spark-specific forward behavior is not implemented yet. */
 public class Spark2_5Model extends LlamaModel {
-    private static final Logger LOGGER = LoggerFactory.getLogger(Spark2_5Model.class);
-    private Spark2_5LayerWeights[] layerWeights;
+    protected static final Logger LOGGER = LoggerFactory.getLogger(Spark2_5Model.class);
+    protected Spark2_5LayerWeights[] layerWeights;
 
     public Spark2_5Model(InferenceType inferenceType, Config config, WeightLoader weights,
             PreTrainedTokenizer tokenizer, DType workingMemoryDType, DType workingQType,
@@ -48,7 +48,7 @@ public class Spark2_5Model extends LlamaModel {
         configureSparkCacheGroups((Spark2_5Config) config);
     }
 
-    private void configureSparkCacheGroups(Spark2_5Config sparkConfig) {
+    protected void configureSparkCacheGroups(Spark2_5Config sparkConfig) {
         int slidingWindow = java.util.Objects.requireNonNull(sparkConfig.slidingWindow,
                 "Spark sliding_window is required for grouped cache configuration");
         List<KvCacheGroupPolicy> policies = new ArrayList<>();
@@ -63,9 +63,7 @@ public class Spark2_5Model extends LlamaModel {
 
     @Override
     protected EmbedInput loadInputWeights() {
-        LOGGER.info("spark load input embedding");
         embedTokenWeightsRef = registerModelTensorRef(weights.loadRef("model.embedding.weight"));
-
 
         return new EmbedInput(this) {
             @Override
@@ -106,7 +104,7 @@ public class Spark2_5Model extends LlamaModel {
         }
     }
 
-    private static int[] positions(int startPosition, int sequenceLength) {
+    public static int[] positions(int startPosition, int sequenceLength) {
         int[] positions = new int[sequenceLength];
         for (int index = 0; index < sequenceLength; index++) {
             positions[index] = startPosition + index;

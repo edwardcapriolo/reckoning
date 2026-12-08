@@ -85,6 +85,7 @@ public class AutoModelForCausaLm {
     public static void specialNativeLoaderEnabled(boolean enabled) {
         NativeLibraryManager.specialNativeLoaderEnabled(enabled);
     }
+
     public static void applyTuning(ModelFetcher fetcher, Builder b){
         if (fetcher.getName().startsWith("Llama")){
             b.withToolCallParser(new LlamaToolCallParser());
@@ -119,20 +120,20 @@ public class AutoModelForCausaLm {
         private static final int PANAMA_PARALLEL_SPLIT_ALIGNMENT = 4;
 
         private final ModelFetcher fetch;
-        private MetricRegistry mr = new MetricRegistry();
-        private DType workingMem = DType.F32;
-        private DType workingQuant = DType.I8;
+        MetricRegistry mr = new MetricRegistry();
+        DType workingMem = DType.F32;
+        DType workingQuant = DType.I8;
         private boolean allowDirtyTensors = true;
-        private ToolCallParser toolCallParser = new DefaultToolCallParser();
+        ToolCallParser toolCallParser = new DefaultToolCallParser();
 
-        private KvBufferCacheSettings settings = new KvBufferCacheSettings();
-        private WrappedForkJoinPool pool;
+        KvBufferCacheSettings settings = new KvBufferCacheSettings();
+        WrappedForkJoinPool pool;
         private String oobCheck = "2";
-        private TensorParallelContext tensorParallelContext = new StaticTensorParallelContext(0, 1);
-        private TensorParallelCollectives tensorParallelCollectives = new SingleRankTensorParallelCollectives();
+        TensorParallelContext tensorParallelContext = new StaticTensorParallelContext(0, 1);
+        TensorParallelCollectives tensorParallelCollectives = new SingleRankTensorParallelCollectives();
         private Optional<GossipParallelSettings> parallelSettings = Optional.empty();
-        private Optional<DType> outputHeadQuantization = Optional.empty();
-        private Optional<QuantizeOnDemand> quantizeOnDemand = Optional.empty();
+        Optional<DType> outputHeadQuantization = Optional.empty();
+        Optional<QuantizeOnDemand> quantizeOnDemand = Optional.empty();
         private LoraAdapterModelFetcher loraAdapterFetcher;
         private boolean download = true;
         private int maxPrefillBatchSize = AbstractModel.DEFAULT_MAX_PREFILL_BATCH_SIZE;
@@ -152,11 +153,11 @@ public class AutoModelForCausaLm {
         private final EnumMap<TensorProviderKind, Double> parallelSplitSizeMultiplier = new EnumMap<>(TensorProviderKind.class);
         private Optional<Integer> groupedDecodeQkvSplitSize = Optional.empty();
         private AbstractModel.InferenceType requestedInferenceType = AbstractModel.InferenceType.FULL_GENERATION;
-        private Lighter lighter;
+        Lighter lighter;
         private DeadReckoningParams deadReckoningParams;
 
-        record QuantizeOnDemand(DType targetType, String outputOwner, String outputModel) {
-            QuantizeOnDemand {
+        public record QuantizeOnDemand(DType targetType, String outputOwner, String outputModel) {
+            public QuantizeOnDemand {
                 Objects.requireNonNull(targetType, "targetType");
                 Objects.requireNonNull(outputOwner, "outputOwner");
                 Objects.requireNonNull(outputModel, "outputModel");
@@ -610,7 +611,6 @@ public class AutoModelForCausaLm {
             }
             ModelFetcher fetcherForLoad = resolveModelFetcherForLoad();
             File modelRoot = fetcherForLoad.maybeDownload();
-            String modelType = readModelType(new File(modelRoot, "config.json"));
             Optional<LoraAdapter> loraAdapter = loraAdapterFetcher == null
                     ? Optional.empty()
                     : Optional.of(LoraAdapter.fromPretrained(loraAdapterFetcher, mr));
@@ -634,14 +634,6 @@ public class AutoModelForCausaLm {
             logBuilderState(model);
             model.init();
             return model;
-        }
-
-        private String readModelType(File configFile) {
-            try {
-                return JsonUtils.om.readTree(configFile).get("model_type").textValue().toUpperCase();
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
         }
 
         private void installNativeTensor2Ops(AbstractModel model) {
@@ -770,8 +762,8 @@ public class AutoModelForCausaLm {
             };
         }
 
-        protected AbstractModel newModel(String modelType, AbstractModel.InferenceType inferenceType, Config config, WeightLoader weightLoader,
-                PreTrainedTokenizer tokenizer) {
+        public AbstractModel newModel(String modelType, AbstractModel.InferenceType inferenceType, Config config,
+                                         WeightLoader weightLoader, PreTrainedTokenizer tokenizer) {
             Optional<DType> effectiveModelQType = quantizeOnDemand.map(QuantizeOnDemand::targetType);
             return switch (modelType) {
                 case "LLAMA" -> new LlamaModel(inferenceType, config, weightLoader, tokenizer, workingMem,
@@ -848,7 +840,7 @@ public class AutoModelForCausaLm {
                     source, requestedSplitSize, SIMD_PARALLEL_SPLIT_ALIGNMENT, SIMD_PARALLEL_SPLIT_ALIGNMENT,
                     effectiveSplitSize);
         }
-        
+
         public ModelFetcher resolveModelFetcherForLoad() {
             fetch.setDownload(download);
             if (quantizeOnDemand.isEmpty()) {
