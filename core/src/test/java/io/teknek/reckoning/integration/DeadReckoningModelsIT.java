@@ -27,6 +27,7 @@ import java.util.UUID;
 @Tag("large-model")
 public class DeadReckoningModelsIT {
     private static final String PROMPT = "generate the first three letters of the alphabet.";
+    private boolean overwriteTraces = false;
 
     @Test
     void qwen06bDense() throws Exception {
@@ -84,21 +85,29 @@ public class DeadReckoningModelsIT {
         traceAndCompare("antares1b-jq4", "edwardcapriolo", "antares-1b-JQ4", null);
     }
 
-    private static void traceAndCompare(String traceName, String owner, String modelName, String configPath)
+    private void traceAndCompare(String traceName, String owner, String modelName, String configPath)
             throws Exception {
         Path current = traceAndLog(traceName, owner, modelName, configPath);
         compareWithGolden(current, traceName);
     }
 
-    private static void traceAndCompare(String traceName, String owner, String modelName, String configPath,
+    private void traceAndCompare(String traceName, String owner, String modelName, String configPath,
             String promptText) throws Exception {
         Path current = traceAndLog(traceName, owner, modelName, configPath, promptText);
         compareWithGolden(current, traceName);
     }
 
-    private static void compareWithGolden(Path current, String traceName) {
+    private void compareWithGolden(Path current, String traceName) {
         Path golden = resolveRepoPath("core/src/test/resources/dead-reckoning/" + runtimeProfile()
                 + "/" + traceName + ".jsonl");
+        if (overwriteTraces) {
+            try {
+                Files.copy(current, golden, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                return;
+            } catch (Exception e) {
+                throw new AssertionError("Unable to overwrite Dead Reckoning golden " + golden, e);
+            }
+        }
         if (!Files.isRegularFile(golden)) {
             throw new AssertionError("Missing Dead Reckoning golden for " + traceName + " profile="
                     + runtimeProfile() + ": " + golden);

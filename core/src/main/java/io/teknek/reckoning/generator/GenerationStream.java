@@ -5,6 +5,7 @@ import java.util.NoSuchElementException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.UUID;
@@ -21,7 +22,7 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
 
     private static final Object END = new Object();
 
-    private final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Object> events = new LinkedBlockingQueue<>(1);
     private final CompletableFuture<Response> result = new CompletableFuture<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile Thread worker;
@@ -68,19 +69,36 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
     }
 
     public void emit(int token, String text) {
-        if (!closed.get()) {
-            events.add(new GeneratedToken(token, text));
+        if (closed.get()) {
+            throw new GenerationStreamClosedException();
+        }
+        try {
+            events.put(new GeneratedToken(token, text));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new GenerationStreamClosedException(e);
         }
     }
 
     public void complete(Response response) {
         result.complete(response);
-        events.offer(END);
+        signalEnd();
     }
 
     public void fail(Throwable failure) {
         result.completeExceptionally(failure);
-        events.offer(END);
+        signalEnd();
+    }
+
+    private void signalEnd() {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            events.put(END);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Returns the terminal response, waiting for generation if necessary. */
@@ -150,9 +168,14 @@ public final class GenerationStream implements Iterable<GeneratedToken>, AutoClo
         }
     }
 
-    private static final class GenerationStreamClosedException extends RuntimeException {
+    private static final class GenerationStreamClosedException extends CancellationException {
+        private GenerationStreamClosedException() {
+            super("Generation stream closed");
+        }
+
         private GenerationStreamClosedException(InterruptedException cause) {
-            super("Generation stream interrupted", cause);
+            super("Generation stream interrupted");
+            initCause(cause);
         }
     }
 }

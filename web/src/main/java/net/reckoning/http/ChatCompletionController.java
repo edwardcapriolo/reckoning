@@ -362,8 +362,16 @@ public class ChatCompletionController {
                 debugPrompt(promptContext.getPrompt());
                 StringBuilder streamedText = new StringBuilder();
                 StringBuilder pendingContent = new StringBuilder();
-                ReasoningParser.Incremental reasoningParser = AbstractModel.reasoningParser(model.getConfig())
-                        .incremental(ReasoningTextSplitter.promptEndsInsideReasoning(promptContext.getPrompt()));
+                ReasoningTextSplitter legacyReasoningSplitter = model.getConfig() == null
+                        ? new ReasoningTextSplitter(ReasoningTextSplitter.promptEndsInsideReasoning(promptContext.getPrompt()))
+                        : null;
+                ReasoningParser.Incremental reasoningParser = legacyReasoningSplitter != null
+                        ? chunk -> {
+                            ReasoningTextSplitter.Part split = legacyReasoningSplitter.accept(chunk);
+                            return new ReasoningParser.Parsed(split.content(), split.reasoning());
+                        }
+                        : AbstractModel.reasoningParser(model.getConfig())
+                                .incremental(ReasoningTextSplitter.promptEndsInsideReasoning(promptContext.getPrompt()));
                 AtomicBoolean suppressContent = new AtomicBoolean(false);
                 resetProfile();
                 GenerationStream generation = generationStream(model, finalSessionId, promptContext,

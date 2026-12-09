@@ -9,8 +9,8 @@ import io.teknek.reckoning.tensor2.Lighter;
 import java.util.Optional;
 
 /** Spark transformer block composition using the shared residual block flow. */
-final class Spark2_5TransformerBlock {
-    private Spark2_5TransformerBlock() {
+final class Spark2_5BlockFactory {
+    private Spark2_5BlockFactory() {
     }
 
     static TransformerBlock2 create(AbstractModel model, Spark2_5Config config, int layerIndex,
@@ -21,13 +21,10 @@ final class Spark2_5TransformerBlock {
                 new Spark2_5Rope(config, layerType, lighter), lighter);
         MLPBlock2 mlp = new MLPBlock2(model, weights.gateProjection, weights.upProjection,
                 weights.downProjection, lighter);
-        return new TransformerBlock2(model, layerIndex,
-                Optional.of(new RmsNorm2(model, weights.inputLayerNorm, 0.0f)),
+        return new Spark2_5TransformerBlock2(model, layerIndex,
+                new RmsNorm2(model, weights.inputLayerNorm, 0.0f),
                 attention,
-                Optional.empty(),
-                Optional.of(new RmsNorm2(model, weights.postAttentionLayerNorm, 0.0f)),
-                mlp,
-                Optional.empty(),
-                Optional.empty());
+                new RmsNorm2(model, weights.postAttentionLayerNorm, 0.0f),
+                mlp);
     }
 }

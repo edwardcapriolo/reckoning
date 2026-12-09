@@ -145,7 +145,7 @@ public class Spark2_5Model extends LlamaModel {
                             mlp + "up_proj.weight", weights::loadRef, qType)),
                     registerModelTensorRef(loadAndMaybeQuantizedExcluding1DTensors(
                             mlp + "down_proj.weight", weights::loadRef, qType)));
-            blocks[i] = Spark2_5TransformerBlock.create(this, sparkConfig, i, layerWeights[i], lighter);
+            blocks[i] = Spark2_5BlockFactory.create(this, sparkConfig, i, layerWeights[i], lighter);
         });
         return blocks;
     }

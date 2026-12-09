@@ -6,6 +6,7 @@ import io.teknek.reckoning.generator.*;
 import io.teknek.reckoning.generator2.LayerNorm2;
 import io.teknek.reckoning.generator2.CausalSelfAttention2;
 import io.teknek.reckoning.generator2.MLPBlock2;
+import io.teknek.reckoning.generator2.LlamaTransformerBlock2;
 import io.teknek.reckoning.generator2.RmsNorm2;
 import io.teknek.reckoning.generator2.SampleOutputRef;
 import io.teknek.reckoning.generator2.TransformerBlock2;
@@ -124,14 +125,13 @@ public class LlamaModel extends AbstractModel {
 
             String inputNormName = base + "input_layernorm.weight";
             String postAttentionNormName = base + "post_attention_layernorm.weight";
-            blocks[i] = new TransformerBlock2(this, i,
-                    Optional.of(new RmsNorm2(this, registerModelTensorRef(
-                            loadAndMaybeQuantizedExcluding1DTensors(inputNormName, weights::loadRef, qType)), 0.0f)),
+            blocks[i] = new LlamaTransformerBlock2(this, i,
+                    new RmsNorm2(this, registerModelTensorRef(
+                            loadAndMaybeQuantizedExcluding1DTensors(inputNormName, weights::loadRef, qType)), 0.0f),
                     attention,
-                    Optional.empty(),
-                    Optional.of(new RmsNorm2(this, registerModelTensorRef(
-                            loadAndMaybeQuantizedExcluding1DTensors(postAttentionNormName, weights::loadRef, qType)), 0.0f)),
-                     mlp, Optional.empty(), Optional.empty());
+                    new RmsNorm2(this, registerModelTensorRef(
+                            loadAndMaybeQuantizedExcluding1DTensors(postAttentionNormName, weights::loadRef, qType)), 0.0f),
+                    mlp);
         });
         return blocks;
     }
