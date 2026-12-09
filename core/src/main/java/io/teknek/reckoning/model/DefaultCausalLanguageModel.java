@@ -29,9 +29,10 @@ import java.util.UUID;
  * code. The coordinator model supplies tokenizer, prompt support, output projection, sampling helpers, and
  * model-specific response post-processing.</p>
  */
-public final class DefaultCausalLanguageModel implements CausalLanguageModel {
-    private final AbstractModel coordinatorModel;
-    private final GenerationBackendRef backend;
+public class DefaultCausalLanguageModel implements CausalLanguageModel {
+    protected final AbstractModel coordinatorModel;
+    protected final GenerationBackendRef backend;
+    protected final SketchesSettings sketchesSettings;
 
     public DefaultCausalLanguageModel(AbstractModel coordinatorModel, GenerationBackendRef backend) {
         this(coordinatorModel, backend, SketchesSettings.DEFAULT);
@@ -41,6 +42,7 @@ public final class DefaultCausalLanguageModel implements CausalLanguageModel {
             SketchesSettings sketchesSettings) {
         this.coordinatorModel = Objects.requireNonNull(coordinatorModel, "coordinatorModel");
         this.backend = Objects.requireNonNull(backend, "backend");
+        this.sketchesSettings = sketchesSettings;
     }
 
     /**

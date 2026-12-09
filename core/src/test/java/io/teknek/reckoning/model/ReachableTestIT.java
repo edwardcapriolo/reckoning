@@ -1,13 +1,14 @@
 package io.teknek.reckoning.model;
 
+import com.google.common.base.Preconditions;
 import io.dropwizard.metrics5.MetricRegistry;
+import io.dropwizard.metrics5.Timer;
 import io.teknek.reckoning.DType;
-import io.teknek.reckoning.generator.EmbedInput;
-import io.teknek.reckoning.generator.ForwardPhase;
-import io.teknek.reckoning.generator.GeneratorParameters;
-import io.teknek.reckoning.generator.Response;
+import io.teknek.reckoning.generator.*;
 import io.teknek.reckoning.generator2.ForwardContext;
+import io.teknek.reckoning.generator2.TransformerBlock2;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
+import io.teknek.reckoning.guided.LogitsProcessorRef;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.AutoModelForCausaLm;
@@ -30,13 +31,12 @@ import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.tensor2.TensorRef;
 import io.teknek.reckoning.tensorlib.PlannedTensorRef;
 import io.teknek.reckoning.toolcallparser.ToolCallParser;
+import io.teknek.sketches.SketchesSettings;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Consumer;
 
 class MyModel extends Spark2_5Model {
@@ -45,47 +45,93 @@ class MyModel extends Spark2_5Model {
         super(inferenceType, config, weights, tokenizer, workingMemoryDType, workingQType, modelQType, metricRegistry, kvBufferCacheSettings, toolCallParser, pool, tensorParallelContext, tensorParallelCollectives, outputHeadQuantization, lighter);
     }
 
+
+    @Override
+    protected TransformerBlock2[] loadTransformerBlockWeights2() {
+        return super.loadTransformerBlockWeights2();
+    }
+
     @Override
     public PlannedTensorRef forward(PlannedTensorRef embedding, int startPos, KvCacheSession pastKeyValues,
                                     Optional<Consumer<List<TensorRef>>> tensorReducer, ForwardPhase phase,
                                     int batchSize, int sequenceLength, int[] attentionMask, ForwardContext ignored) {
         Spark2_5Config sparkConfig = (Spark2_5Config) config;
         try (Spark2_5RopeCache cache = Spark2_5RopeCache.create(sparkConfig, startPos, sequenceLength, lighter)) {
-            Spark2_5ForwardContext context = new Spark2_5ForwardContext(cache,
-                    positions(startPos, sequenceLength), attentionMask);
-            return super.forward(embedding, startPos, pastKeyValues, tensorReducer, phase,
-                    batchSize, sequenceLength, attentionMask, context);
+            Spark2_5ForwardContext context = new Spark2_5ForwardContext(cache, positions(startPos, sequenceLength), attentionMask);
+            // copy of abstractmodel forward
+            Preconditions.checkState(transformerBlocks2 != null, "TensorRef transformer blocks are not initialized");
+            try (Timer.Context ignored2 = InferenceProfiler.timer(metricRegistry, "abstractmodel.forward_layers").time()) {
+                emitLayerDebug(-1, "input", embedding.tensor());
+                for (int layer = 0; layer < config.numberOfLayers; layer++) {
+                    throwIfGenerationInterrupted();
+                    TensorRef input = embedding.tensor();
+                    TensorRef output = transformerBlocks2[layer].forward(input, startPos, pastKeyValues, tensorReducer, phase,
+                            batchSize, sequenceLength, attentionMask, context);
+                    embedding = new PlannedTensorRef(output, embedding.plan());
+                    input.close();
+                    emitLayerDebug(layer, "layer_output", output);
+                }
+                return embedding;
+            }
+
         }
     }
 
     @Override
     public EmbedInput loadInputWeights() {
         embedTokenWeightsRef = registerModelTensorRef(weights.loadRef("model.embedding.weight"));
-
         return new EmbedInput(this) {
             @Override
             public TensorRef inputTokenToEmbedding(int inputToken, int unusedPosition) {
-                long start = System.currentTimeMillis();
                 try (TensorRef row = embedTokenWeightsRef.slice(inputToken)) {
                     TensorRef embedding = makeDenseTensorRef(1, config.embeddingLength);
-                    //System.out.println("embed " + embedding.dType());
-                    //System.out.println("row " + row.dType());
                     if (row.dType() == embedding.dType()) {
                         lighter.copy(row, 0, embedding, 0, config.embeddingLength);
-                        //System.out.println("same");
                     } else {
-                        //System.out.println("reshape");
                         lighter.reshape(row, embedding);
                     }
-                    //System.out.println("token " + inputToken + tokenizer.idToToken(inputToken).get());
-                    //System.out.println("embed " + (System.currentTimeMillis()- start));
-                    //System.out.println(embedding.shape() );
                     return embedding;
                 }
             }
         };
     }
 
+    @Override
+    public Response generate(UUID sessionId, PromptContext promptContext, GeneratorParameters generatorParameters,
+                             GenerateEvent eventFired) {
+        return new MyDefaultCausalLanguageModel(this, new LocalGenerationBackend(this))
+                .generate(sessionId, promptContext, generatorParameters, eventFired);
+    }
+
+    @Override
+    public GenerationStream generateStream(UUID sessionId, PromptContext promptContext, GeneratorParameters generatorParameters) {
+        return new MyDefaultCausalLanguageModel(this, new LocalGenerationBackend(this))
+                .generateStream(sessionId, promptContext, generatorParameters);
+    }
+}
+
+class MyDefaultCausalLanguageModel extends DefaultCausalLanguageModel {
+
+    public MyDefaultCausalLanguageModel(AbstractModel coordinatorModel, GenerationBackendRef backend) {
+        super(coordinatorModel, backend);
+    }
+
+    @Override
+    public GenerationStream generateStream(UUID sessionId, PromptContext promptContext,
+                                           GeneratorParameters generatorParameters) {
+        return new GenerationEngineRef(){
+            @Override
+            public SamplerReturn sampleWithProcessor(AbstractModel model, GeneratorParameters parameters,
+                                                     TensorRef output, TensorRef logits, TensorRef argMaxScratch,
+                                                     ResponseContext responseContext, Random random, Optional<LogitsProcessorRef> processor) {
+                SamplerReturn ret = super.sampleWithProcessor(model, parameters, output, logits, argMaxScratch, responseContext, random, processor);
+                System.out.println("intercepted sample B " + ret);
+                return ret;
+            }
+        }.generateStream(
+                coordinatorModel, backend, sessionId, promptContext, generatorParameters);
+
+    }
 }
 
 @Tag("large-model")
@@ -104,11 +150,14 @@ public class ReachableTestIT {
             try {
                 PromptContext prompt = model.promptSupport().orElseThrow().builder()
                         .addUserMessage("What is the capital of New York, USA?").build();
-                Response response = model.generate(UUID.randomUUID(), prompt, new GeneratorParameters()
-                                .withMaxTokens(20)
-                                .withTemperature(0.0f),
-                        (x,y)-> {System.out.println(System.currentTimeMillis() + "x: "+x + " y:"+ y ); });
-                System.out.println(response);
+                GenerationStream stream = model.generateStream(UUID.randomUUID(), prompt, new GeneratorParameters()
+                        .withMaxTokens(20)
+                        .withTemperature(0.0f));
+                Iterator<GeneratedToken> iter = stream.iterator();
+                while (iter.hasNext()){
+                    GeneratedToken t = iter.next();
+                    System.out.println(t.token() + " " + t.text());
+                }
                 InferenceProfiler.printSummary("spark-first-tokens", 40);
             } finally {
                 InferenceProfiler.setEnabled(profiling);
@@ -122,10 +171,6 @@ public class ReachableTestIT {
             public AbstractModel newModel(String modelType, AbstractModel.InferenceType inferenceType, Config config,
                                           WeightLoader weightLoader, PreTrainedTokenizer tokenizer) {
                 Optional<DType> effectiveModelQType = quantizeOnDemand.map(QuantizeOnDemand::targetType);
-                /*
-                return new Spark2_5Model(inferenceType, config, weightLoader, tokenizer, workingMem,
-                        workingQuant, effectiveModelQType, mr, settings, toolCallParser, pool, tensorParallelContext,
-                        tensorParallelCollectives, outputHeadQuantization, lighter);*/
                 return new MyModel(inferenceType, config, weightLoader, tokenizer, workingMem,
                         workingQuant, effectiveModelQType, mr, settings, toolCallParser, pool, tensorParallelContext,
                         tensorParallelCollectives, outputHeadQuantization, lighter);

@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
  * <p>Forward execution remains owned by {@link GenerationBackendRef}; this class deliberately accepts its returned
  * {@link TensorRef} directly and never creates an {@code AbstractTensor} view.</p>
  */
-public final class GenerationEngineRef {
+public class GenerationEngineRef {
     private static final ScheduledExecutorService STREAM_TIMEOUTS = Executors.newScheduledThreadPool(1, task -> {
         Thread thread = new Thread(task, "reckoning-generation-stream-timeout");
         thread.setDaemon(true);
@@ -49,8 +49,15 @@ public final class GenerationEngineRef {
     }
 
     /**
-     * Samples one native forward result; a caller-owned logits and argmax scratch are reused across steps.
+     * Samples one native forward result when the caller has not prepared a logits processor.
+     *
+     * <p>This entry point creates the processor for the request and accepts either a single-row
+     * output or a prefill output, selecting the final row when necessary. The generation loop
+     * should use {@link #sampleWithProcessor(AbstractModel, GeneratorParameters, TensorRef, TensorRef,
+     * TensorRef, ResponseContext, Random, Optional)} instead, because it creates the processor
+     * once and reuses it for every token.</p>
      */
+    /*
     public SamplerReturn sample(AbstractModel model, GeneratorParameters parameters, TensorRef output,
                                 TensorRef logits, TensorRef argMaxScratch, ResponseContext responseContext, Random random) {
         Objects.requireNonNull(model, "model");
@@ -62,6 +69,22 @@ public final class GenerationEngineRef {
                         argMaxScratch);
             }
         }
+        return model.createNextTokenRef(parameters, output, logits, responseContext, random, processor, argMaxScratch);
+    }
+    */
+    /**
+     * Samples one already-prepared generation step.
+     *
+     * <p>The caller must provide the processor created for the whole generation request and must
+     * pass a single-row output. Keep processor construction and batched-output row selection in
+     * {@link #sample(AbstractModel, GeneratorParameters, TensorRef, TensorRef, TensorRef,
+     * ResponseContext, Random)}. If sampling behavior changes, update this method as well as the
+     * public convenience method, or extract the shared behavior into a common helper.</p>
+     */
+    public SamplerReturn sampleWithProcessor(AbstractModel model, GeneratorParameters parameters, TensorRef output,
+                                              TensorRef logits, TensorRef argMaxScratch, ResponseContext responseContext, Random random,
+                                              Optional<LogitsProcessorRef> processor) {
+        Objects.requireNonNull(model.sampleOutputRef, "model TensorRef output weights");
         return model.createNextTokenRef(parameters, output, logits, responseContext, random, processor, argMaxScratch);
     }
 
@@ -139,15 +162,17 @@ public final class GenerationEngineRef {
             try (TensorRef output = prefillOutput) {
                 if (output.shape().first() > 1) {
                     try (TensorRef lastRow = output.slice((int) output.shape().first() - 1)) {
-                        sample = sample(model, parameters, lastRow, logits, argMaxScratch, context, random, processor);
+                        sample = sampleWithProcessor(model, parameters, lastRow, logits, argMaxScratch, context, random, processor);
                     }
                 } else {
-                    sample = sample(model, parameters, output, logits, argMaxScratch, context, random, processor);
+                    sample = sampleWithProcessor(model, parameters, output, logits, argMaxScratch, context, random, processor);
                 }
             }
             int next = sample.token;
             String text = context.add(sample);
-            if (toolParser != null) toolParser.accept(text);
+            if (toolParser != null) {
+                toolParser.accept(text);
+            }
             stream.emit(sample.token, text);
             long ttft = System.nanoTime() - start;
             Optional<Response> stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft,
@@ -158,12 +183,14 @@ public final class GenerationEngineRef {
             for (int position = cursor.decodeStartPosition(); position < ntokens; position++) {
                 throwIfInterrupted();
                 try (TensorRef output = session.decode(next, position)) {
-                    sample = sample(model, parameters, output, logits, argMaxScratch, context, random, processor);
+                    sample = sampleWithProcessor(model, parameters, output, logits, argMaxScratch, context, random, processor);
                 }
                 next = sample.token;
                 session.afterDecode();
                 text = context.add(sample);
-                if (toolParser != null) toolParser.accept(text);
+                if (toolParser != null) {
+                    toolParser.accept(text);
+                }
                 stream.emit(sample.token, text);
                 stop = maybeStopAfterToken(model, parameters, context, promptLength, next, start, ttft, toolParser);
                 if (stop.isPresent()) {
@@ -186,12 +213,7 @@ public final class GenerationEngineRef {
         }
     }
 
-    private SamplerReturn sample(AbstractModel model, GeneratorParameters parameters, TensorRef output,
-                                 TensorRef logits, TensorRef argMaxScratch, ResponseContext responseContext, Random random,
-                                 Optional<LogitsProcessorRef> processor) {
-        Objects.requireNonNull(model.sampleOutputRef, "model TensorRef output weights");
-        return model.createNextTokenRef(parameters, output, logits, responseContext, random, processor, argMaxScratch);
-    }
+
 
     private Optional<Response> maybeStopAfterToken(AbstractModel model, GeneratorParameters parameters,
                                                    ResponseContext context, int promptLength, int next, long start, long ttft,
@@ -244,7 +266,9 @@ public final class GenerationEngineRef {
     }
 
     private static void throwIfInterrupted() {
-        if (Thread.interrupted()) throw new CancellationException("generation interrupted");
+        if (Thread.interrupted()) {
+            throw new CancellationException("generation interrupted");
+        }
     }
 
     /**

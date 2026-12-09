@@ -116,10 +116,11 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
     public static final int DEFAULT_MAX_PREFILL_BATCH_SIZE = 512;
     private static final int[] ADAPTIVE_PREFILL_BATCH_SIZE_CANDIDATES = { 256, 512, 1024, 2048 };
     private static final long PREFILL_PROGRESS_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(3);
-    private static final ThreadLocal<PrefillProgress> PREFILL_PROGRESS = new ThreadLocal<>();
-    private static final ThreadLocal<Consumer<PrefillProgressEvent>> PREFILL_PROGRESS_LISTENER = new ThreadLocal<>();
+    //TODO remove thread local
+    protected static final ThreadLocal<PrefillProgress> PREFILL_PROGRESS = new ThreadLocal<>();
+    protected static final ThreadLocal<Consumer<PrefillProgressEvent>> PREFILL_PROGRESS_LISTENER = new ThreadLocal<>();
 
-    private static final class PrefillProgress {
+    protected static final class PrefillProgress {
         private final int totalTokens;
         private final int startPos;
         private final long startNanos;
@@ -1369,7 +1370,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         }
     }
 
-    private static void throwIfGenerationInterrupted() {
+    protected static void throwIfGenerationInterrupted() {
         if (Thread.interrupted()) {
             throw new CancellationException("generation interrupted");
         }
