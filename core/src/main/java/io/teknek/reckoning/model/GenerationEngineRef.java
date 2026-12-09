@@ -158,6 +158,10 @@ public class GenerationEngineRef {
              GenerationBackendRef.GenerationSessionRef session = backend.openRef(sessionId, promptTokens, parameters)) {
             GenerationCursor cursor = GenerationCursor.from(promptTokens, session.prefixLength());
             TensorRef prefillOutput = prefill(model, session, cursor);
+            model.emitGenerationDebug(new AbstractModel.GenerationDebugEvent(
+                    AbstractModel.GenerationDebugEventType.AFTER_PROMPT_PREFILL,
+                    promptTokens, cursor.prefixLength(), cursor.startPosition(),
+                    cursor.tokensToProcess().length));
             SamplerReturn sample;
             try (TensorRef output = prefillOutput) {
                 if (output.shape().first() > 1) {

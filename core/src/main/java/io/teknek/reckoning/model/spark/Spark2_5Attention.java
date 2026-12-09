@@ -2,6 +2,7 @@ package io.teknek.reckoning.model.spark;
 
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor2.Lighter;
+import io.teknek.reckoning.generator2.LayerDebugStages;
 import io.teknek.reckoning.tensor2.CompositeOps;
 import io.teknek.reckoning.tensor2.TensorRef;
 import io.teknek.reckoning.tensor2.HeadwiseSigmoidGate;
@@ -86,7 +87,7 @@ public final class Spark2_5Attention implements SelfAttention2 {
                         } finally {
                             if (gateInput != hiddenStates) gateInput.close();
                         }
-                        model.emitLayerDebug(layerIndex, "g_proj", gateScores);
+                        model.emitLayerDebug(layerIndex, LayerDebugStages.G_PROJ, gateScores);
                         compositeOps.headwiseSigmoidGate(new HeadwiseSigmoidGate(
                                 attentionOutput, gateScores, config.numberOfHeads, config.headSize));
                     }
@@ -218,7 +219,7 @@ public final class Spark2_5Attention implements SelfAttention2 {
             } finally {
                 if (gateInput != hiddenStates) gateInput.close();
             }
-            model.emitLayerDebug(layerIndex, "g_proj", gateScores);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.G_PROJ, gateScores);
             compositeOps.headwiseSigmoidGate(new HeadwiseSigmoidGate(
                     attentionOutput, gateScores, config.numberOfHeads, config.headSize));
         }
@@ -228,7 +229,7 @@ public final class Spark2_5Attention implements SelfAttention2 {
         try {
             lighter.dotProductRows(output, outputInput, outputProjection,
                     0, 0, attentionOutput.shape().last(), 0, config.embeddingLength, 0);
-            model.emitLayerDebug(layerIndex, "attention_output", output);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.ATTENTION_OUTPUT, output);
             return output;
         } catch (RuntimeException | Error error) {
             output.close();
@@ -255,7 +256,7 @@ public final class Spark2_5Attention implements SelfAttention2 {
         try {
             lighter.dotProductRows(fused, hiddenStates, qkvProjection,
                     0, 0, hiddenStates.shape().last(), 0, qkvProjection.shape().first(), 0);
-            model.emitLayerDebug(layerIndex, "q_k_v_proj", fused);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.Q_K_V_PROJ, fused);
             return fused;
         } catch (RuntimeException | Error error) {
             if (fused != null) fused.close();

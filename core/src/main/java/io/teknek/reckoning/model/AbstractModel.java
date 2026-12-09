@@ -62,6 +62,7 @@ import io.teknek.reckoning.tensor.impl.Q8ByteBufferTensor;
 import io.teknek.reckoning.tensor.VectorTensorMathUtilsOptimized;
 import io.teknek.reckoning.tensor2.CompositeOps;
 import io.teknek.reckoning.tensor2.Lighter;
+import io.teknek.reckoning.generator2.LayerDebugStages;
 import io.teknek.reckoning.tensor2.ScaledSoftMax;
 import io.teknek.reckoning.tensor2.TensorRef;
 import io.teknek.reckoning.tensorlib.PlannedTensorRef;
@@ -1348,7 +1349,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
             io.teknek.reckoning.generator2.ForwardContext context) {
         Preconditions.checkState(transformerBlocks2 != null, "TensorRef transformer blocks are not initialized");
         try (Timer.Context ignored = InferenceProfiler.timer(metricRegistry, "abstractmodel.forward_layers").time()) {
-            emitLayerDebug(-1, "input", embedding.tensor());
+            emitLayerDebug(-1, LayerDebugStages.INPUT, embedding.tensor());
             for (int layer = 0; layer < config.numberOfLayers; layer++) {
                 throwIfGenerationInterrupted();
                 TensorRef input = embedding.tensor();
@@ -1356,7 +1357,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
                         batchSize, sequenceLength, attentionMask, context);
                 embedding = new PlannedTensorRef(output, embedding.plan());
                 input.close();
-                emitLayerDebug(layer, "layer_output", output);
+                emitLayerDebug(layer, LayerDebugStages.LAYER_OUTPUT, output);
                 PrefillProgress progress = PREFILL_PROGRESS.get();
                 if (progress != null) {
                     long now = System.nanoTime();

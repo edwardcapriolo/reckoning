@@ -8,6 +8,7 @@ import io.teknek.reckoning.generator.ForwardPhase;
 import io.teknek.reckoning.generator2.FeedForward2;
 import io.teknek.reckoning.tensor2.BatchDotProduct;
 import io.teknek.reckoning.tensor2.TensorRef;
+import io.teknek.reckoning.generator2.LayerDebugStages;
 
 import java.util.Collections;
 import java.util.List;
@@ -57,7 +58,7 @@ final class GraniteMoeHybridSharedMlp2 implements FeedForward2 {
                         .aColumnOffset(0).bColumnOffset(0).columnLength(embeddingLength)
                         .resultRowOffset(0).bRowOffset(0).rowChunkSize(hiddenLength * 2));
             }
-            model.emitLayerDebug(layerIndex, "shared_mlp_projected", projected);
+        model.emitLayerDebug(layerIndex, LayerDebugStages.SHARED_MLP_PROJECTED, projected);
             try (Timer.Context ignored = InferenceProfiler.timer(model.getMetricRegistry(),
                     "granitemoehybrid.shared_mlp2.activation").time()) {
                 for (int row = 0; row < batchSize; row++) {
@@ -69,7 +70,7 @@ final class GraniteMoeHybridSharedMlp2 implements FeedForward2 {
                     }
                 }
             }
-            model.emitLayerDebug(layerIndex, "shared_mlp_hidden", hidden);
+        model.emitLayerDebug(layerIndex, LayerDebugStages.SHARED_MLP_HIDDEN, hidden);
             tensorReducer.ifPresent(func -> func.accept(Collections.singletonList(hidden)));
             try (TensorRef hiddenQuantized = model.getLighter().reshape(hidden, model.getWorkingQType());
                  Timer.Context ignored = InferenceProfiler.timer(model.getMetricRegistry(),

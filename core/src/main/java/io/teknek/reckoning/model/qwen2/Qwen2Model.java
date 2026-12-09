@@ -20,6 +20,7 @@ import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.generator2.CausalSelfAttention2;
 import io.teknek.reckoning.generator2.MLPBlock2;
+import io.teknek.reckoning.generator2.QwenTransformerBlock2;
 import io.teknek.reckoning.generator2.RmsNorm2;
 import io.teknek.reckoning.generator2.TransformerBlock2;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
@@ -96,15 +97,14 @@ public class Qwen2Model extends LlamaModel {
 
             String inputNormName = base + "input_layernorm.weight";
             String postAttentionNormName = base + "post_attention_layernorm.weight";
-            blocks[i] = new TransformerBlock2(this, i,
-                    Optional.of(new RmsNorm2(this, registerModelTensorRef(
-                            loadAndMaybeQuantizedExcluding1DTensors(inputNormName, weights::loadRef, qType)), 0.0f)),
+            blocks[i] = new QwenTransformerBlock2(this, i,
+                    new RmsNorm2(this, registerModelTensorRef(
+                            loadAndMaybeQuantizedExcluding1DTensors(inputNormName, weights::loadRef, qType)), 0.0f),
                     attention,
-                    Optional.empty(),
-                    Optional.of(new RmsNorm2(this, registerModelTensorRef(
+                    new RmsNorm2(this, registerModelTensorRef(
                             loadAndMaybeQuantizedExcluding1DTensors(postAttentionNormName, weights::loadRef, qType)),
-                            0.0f)),
-                     mlp, Optional.empty(), Optional.empty());
+                            0.0f),
+                    mlp);
         });
         return blocks;
     }

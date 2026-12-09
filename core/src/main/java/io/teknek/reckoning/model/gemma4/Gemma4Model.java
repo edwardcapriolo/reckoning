@@ -9,6 +9,7 @@ import io.teknek.reckoning.generator2.MLPBlock2;
 import io.teknek.reckoning.generator2.RmsNorm2;
 import io.teknek.reckoning.generator2.SampleOutputRef;
 import io.teknek.reckoning.generator2.TransformerBlock2;
+import io.teknek.reckoning.generator2.LayerDebugStages;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.math.FloatConversions;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
@@ -107,16 +108,16 @@ public class Gemma4Model extends LlamaModel {
         }
         V2SharedKeyValues sharedKvStates = kvSession.getOrAttach(V2SharedKeyValues.class, V2SharedKeyValues::new);
         TensorRef hiddenStates = embedInput.batchInputsToEmbeddings(tokenIds, startPos);
-        emitLayerDebug(-1, "embedding", hiddenStates);
+        emitLayerDebug(-1, LayerDebugStages.EMBEDDING, hiddenStates);
         TensorRef[] perLayerInputs = computePerLayerInputsRef(tokenIds, hiddenStates);
         try {
-            for (int i = 0; i < perLayerInputs.length; i++) emitLayerDebug(i, "ple_input", perLayerInputs[i]);
+            for (int i = 0; i < perLayerInputs.length; i++) emitLayerDebug(i, LayerDebugStages.PLE_INPUT, perLayerInputs[i]);
             for (int layer = 0; layer < transformerBlocks2.length; layer++) {
                 TensorRef residual = hiddenStates;
                 hiddenStates = transformerBlocks2[layer].forward(residual, perLayerInputs[layer], startPos, kvSession,
                         tensorReducer, ForwardPhase.PREFILL, tokenIds.length, tokenIds.length, null);
                 residual.close();
-                emitLayerDebug(layer, "layer_output", hiddenStates);
+                emitLayerDebug(layer, LayerDebugStages.LAYER_OUTPUT, hiddenStates);
             }
             kvSession.advanceLength(startPos + tokenIds.length);
             return hiddenStates;
@@ -429,22 +430,22 @@ public class Gemma4Model extends LlamaModel {
             loadPerLayerIdentityRows(tokenIds, tokenIdentity);
             getCompositeOps().multiplyInPlace(new io.teknek.reckoning.tensor2.MultiplyInPlace(
                     perLayerEmbeddingScale()).target(tokenIdentity).offsetAndLength(0, packedLength));
-            emitLayerDebug(-1, "ple_token_identity", tokenIdentity);
+            emitLayerDebug(-1, LayerDebugStages.PLE_TOKEN_IDENTITY, tokenIdentity);
             getLighter().batchDotProduct(new io.teknek.reckoning.tensor2.BatchDotProduct()
                     .result(perLayerProjection).a(embeddings).b(perLayerModelProjectionWeightsRef)
                     .aColumnOffset(0).bColumnOffset(0).columnLength(cfg.embeddingLength)
                     .resultRowOffset(0).bRowOffset(0).rowChunkSize(packedLength));
             getCompositeOps().multiplyInPlace(new io.teknek.reckoning.tensor2.MultiplyInPlace(
                     perLayerModelProjectionScale()).target(perLayerProjection).offsetAndLength(0, packedLength));
-            emitLayerDebug(-1, "ple_projection_scaled", perLayerProjection);
+            emitLayerDebug(-1, LayerDebugStages.PLE_PROJECTION_SCALED, perLayerProjection);
             getCompositeOps().groupedRmsNormInPlace(perLayerProjection, cfg.numberOfLayers,
                     cfg.hiddenSizePerLayerInput, cfg.layerNormEps, perLayerProjectionNormWeightsRef);
-            emitLayerDebug(-1, "ple_projection_norm", perLayerProjection);
+            emitLayerDebug(-1, LayerDebugStages.PLE_PROJECTION_NORM, perLayerProjection);
             getLighter().accumulate(new io.teknek.reckoning.tensor2.Accumulate(tokenIdentity)
                     .into(perLayerProjection).offsetAndLength(0, packedLength));
             getCompositeOps().multiplyInPlace(new io.teknek.reckoning.tensor2.MultiplyInPlace(
                     perLayerInputScale()).target(perLayerProjection).offsetAndLength(0, packedLength));
-            emitLayerDebug(-1, "ple_combined", perLayerProjection);
+            emitLayerDebug(-1, LayerDebugStages.PLE_COMBINED, perLayerProjection);
             tokenIdentity.close();
             tokenIdentity = null;
             TensorRef[] split = splitPerLayerInputsRef(perLayerProjection, batchSize, cfg.numberOfLayers,

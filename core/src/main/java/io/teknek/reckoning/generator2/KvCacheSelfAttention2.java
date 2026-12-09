@@ -150,16 +150,16 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
 
         try (Timer.Context ignored = InferenceProfiler.timer(metricRegistry,
                 "kvcacheselfattention2.forward").time()) {
-            model.emitLayerDebug(layerIndex, "attention_projection_input", input);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.ATTENTION_PROJECTION_INPUT, input);
             TensorRef[] qkv = projectQkv(input, phase);
             try {
                 if (qkv[1] != null) normalizeQueryKey(qkv[0], qkv[1]);
                 if (qkv[2] != null) normalizeValue(qkv[2]);
-                model.emitLayerDebug(layerIndex, "query_normalized", qkv[0]);
-                if (qkv[1] != null) model.emitLayerDebug(layerIndex, "key_normalized", qkv[1]);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.QUERY_NORMALIZED, qkv[0]);
+                if (qkv[1] != null) model.emitLayerDebug(layerIndex, LayerDebugStages.KEY_NORMALIZED, qkv[1]);
                 if (qkv[1] != null) applyRotaryEmbedding(qkv[0], qkv[1], startPosition);
-                model.emitLayerDebug(layerIndex, "query_rope", qkv[0]);
-                if (qkv[1] != null) model.emitLayerDebug(layerIndex, "key_rope", qkv[1]);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.QUERY_ROPE, qkv[0]);
+                if (qkv[1] != null) model.emitLayerDebug(layerIndex, LayerDebugStages.KEY_ROPE, qkv[1]);
                 qkv = sharedKeyValues(qkv, kvSession, startPosition);
                 if (writesCache(mode)) {
                     writeKvRows(kvSession, mode, qkv[1], qkv[2], startPosition);
@@ -167,7 +167,7 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
                 TensorRef attended = attend(qkv[0], qkv[1], qkv[2], kvSession, startPosition, mode,
                         tensorReducer, phase);
                 try {
-                    model.emitLayerDebug(layerIndex, "attention_value", attended);
+                    model.emitLayerDebug(layerIndex, LayerDebugStages.ATTENTION_VALUE, attended);
                     TensorRef output = projectOutput(attended, tensorReducer, phase);
                     return output;
                 } finally {
@@ -334,9 +334,9 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
                     "kvcacheselfattention2.k_lora");
             if (value != null && value != key) applyLora(valueWeightName, value, input, phase,
                     "kvcacheselfattention2.v_lora");
-            model.emitLayerDebug(layerIndex, "query_projection", query);
-            if (key != null) model.emitLayerDebug(layerIndex, "key_projection", key);
-            if (value != null) model.emitLayerDebug(layerIndex, "value_projection", value);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.QUERY_PROJECTION, query);
+            if (key != null) model.emitLayerDebug(layerIndex, LayerDebugStages.KEY_PROJECTION, key);
+            if (value != null) model.emitLayerDebug(layerIndex, LayerDebugStages.VALUE_PROJECTION, value);
             return new TensorRef[] {query, key, value};
         } catch (RuntimeException | Error e) {
             query.close();
@@ -469,7 +469,7 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
                 InferenceProfiler.counter(metricRegistry,
                         "causalselfattention.maybe_quantize.output_projection.read_only").inc();
             }
-            model.emitLayerDebug(layerIndex, "attention_output_projection_input", projectionInput);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.ATTENTION_OUTPUT_PROJECTION_INPUT, projectionInput);
             try (Timer.Context ignoredOutput = InferenceProfiler.timer(metricRegistry,
                     "kvcacheselfattention2.output_projection").time()) {
                 TensorRef projectionInputForChunks = projectionInput;
@@ -486,7 +486,7 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
             if (model.getTensorParallelContext().enabled()) {
                 throw new UnsupportedOperationException("TensorRef attention output projection all-reduce is not ported");
             }
-            model.emitLayerDebug(layerIndex, "attention_output", output);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.ATTENTION_OUTPUT, output);
             tensorReducer.ifPresent(func -> func.accept(Collections.singletonList(output)));
             return output;
         } catch (RuntimeException | Error e) {

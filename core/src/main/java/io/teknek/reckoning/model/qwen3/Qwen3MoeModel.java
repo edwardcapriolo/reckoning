@@ -4,6 +4,7 @@ import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.generator2.MLPBlock2;
 import io.teknek.reckoning.generator2.Qwen3KvCacheSelfAttention2;
+import io.teknek.reckoning.generator2.QwenTransformerBlock2;
 import io.teknek.reckoning.generator2.RmsNorm2;
 import io.teknek.reckoning.generator2.TransformerBlock2;
 import io.teknek.reckoning.grace.PreTrainedTokenizer;
@@ -112,7 +113,7 @@ public class Qwen3MoeModel extends Qwen3Model {
                     weights::loadRef, qType));
             TensorRef postAttentionNorm = registerModelTensorRef(loadAndMaybeQuantizedExcluding1DTensors(
                     postAttentionNormName, weights::loadRef, qType));
-            blocks[i] = new TransformerBlock2(this, i, new RmsNorm2(this, inputNorm, 0.0f), attention,
+            blocks[i] = new QwenTransformerBlock2(this, i, new RmsNorm2(this, inputNorm, 0.0f), attention,
                     new RmsNorm2(this, postAttentionNorm, 0.0f), mlp);
         });
         return blocks;

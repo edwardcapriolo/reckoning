@@ -15,10 +15,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-/** TensorRef-native transformer block. */
+/**
+ * Legacy configurable TensorRef transformer block.
+ *
+ * <p>This class supports existing model families that still use the configurable block shape. New
+ * model-family blocks should extend it and provide one constructor and one canonical forward
+ * implementation for that family's actual ordering. Do not add another optional component or
+ * constructor here merely to accommodate a new architecture.</p>
+ */
 public class TransformerBlock2 {
-    private final AbstractModel model;
-    final int layerIndex;
+    protected final AbstractModel model;
+    protected final int layerIndex;
     final Optional<LayerNorm2> preAttentionNorm;
     final SelfAttention2 attention;
     final Optional<LayerNorm2> postAttentionNorm;
@@ -152,18 +159,18 @@ public class TransformerBlock2 {
                         batchSize, sequenceLength, attentionMask, context);
             }
             hiddenStates = maybeApplyNorm(postAttention, postAttentionNorm);
-            model.emitLayerDebug(layerIndex, "post_attention_norm", hiddenStates);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.POST_ATTENTION_NORM, hiddenStates);
             applyResidual(hiddenStates, residual, "post_attention_residual");
-            model.emitLayerDebug(layerIndex, "post_attention_residual", hiddenStates);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.POST_ATTENTION_RESIDUAL, hiddenStates);
 
             TensorRef attentionHiddenStates = hiddenStates;
             TensorRef preFeedForward = preFFNorm.map(ln -> ln.forward(attentionHiddenStates)).orElse(attentionHiddenStates);
-            model.emitLayerDebug(layerIndex, "pre_ff_norm", preFeedForward);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.PRE_FF_NORM, preFeedForward);
             TensorRef postFeedForward;
             try (AbstractModel.TensorRefLease preFeedForwardInput = preFFProjectionInput(preFeedForward)) {
                 postFeedForward = ffBlock.forward(preFeedForwardInput.tensor(), tensorReducer, phase);
             }
-            model.emitLayerDebug(layerIndex, "post_ff_output", postFeedForward);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.POST_FF_OUTPUT, postFeedForward);
 
             hiddenStates = moeBlock != null && moeDenseNorm.isPresent()
                     && moeInputNorm.isPresent() && moeOutputNorm.isPresent()
@@ -171,11 +178,11 @@ public class TransformerBlock2 {
                     : maybeApplyNorm(postFeedForward, postFFNorm);
 
             applyResidual(hiddenStates, attentionHiddenStates, "post_ff_residual");
-            model.emitLayerDebug(layerIndex, "post_ff_residual", hiddenStates);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.POST_FF_RESIDUAL, hiddenStates);
             hiddenStates = applyPle(hiddenStates, perLayerInput, batchSize);
 
             hiddenStates = applyLayerScalar(hiddenStates);
-            model.emitLayerDebug(layerIndex, "layer_scalar", hiddenStates);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.LAYER_SCALAR, hiddenStates);
 
             if (preAttentionInput != residual) preAttentionInput.close();
             if (preFeedForward != attentionHiddenStates) {
@@ -224,15 +231,15 @@ public class TransformerBlock2 {
         }
     }
 
-    private AbstractModel.TensorRefLease preAttentionProjectionInput(TensorRef tensor) {
+    protected AbstractModel.TensorRefLease preAttentionProjectionInput(TensorRef tensor) {
         return model.maybeQuantizeReadOnly(tensor, "transformerblock.maybe_quantize.pre_attention");
     }
 
-    private AbstractModel.TensorRefLease preFFProjectionInput(TensorRef tensor) {
+    protected AbstractModel.TensorRefLease preFFProjectionInput(TensorRef tensor) {
         return model.maybeQuantizeReadOnly(tensor, "transformerblock.maybe_quantize.pre_ff");
     }
 
-    private TensorRef maybeApplyNorm(TensorRef tensor, Optional<LayerNorm2> norm) {
+    protected TensorRef maybeApplyNorm(TensorRef tensor, Optional<LayerNorm2> norm) {
         return norm.map(ln -> {
             TensorRef output = ln.forward(tensor);
             tensor.close();
@@ -265,26 +272,26 @@ public class TransformerBlock2 {
         try {
             model.getLighter().dotProductRows(pleGate, hiddenStates, pleGateWeights, 0, 0,
                     model.getConfig().embeddingLength, 0, pleLength, 0);
-            model.emitLayerDebug(layerIndex, "ple_gate", pleGate);
+            model.emitLayerDebug(layerIndex, LayerDebugStages.PLE_GATE, pleGate);
             TensorRef pleGated = model.makeDenseTensorRef(batchSize, pleLength);
             try {
                 compositeOps.activationMultiplyQuantize(new ActivationMultiplyQuantize(pleGate, perLayerInput,
                         model.getConfig().activationFunction, io.teknek.reckoning.DType.F32)
                         .output(pleGated).offsetAndLength(0, pleLength));
-                model.emitLayerDebug(layerIndex, "ple_gated", pleGated);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.PLE_GATED, pleGated);
                 TensorRef pleProjected = model.makeDenseTensorRef(batchSize, model.getConfig().embeddingLength);
                 try (AbstractModel.TensorRefLease gatedQ = model.maybeQuantizeReadOnly(pleGated,
                         "gemma4transformerblock2.maybe_quantize.per_layer_input")) {
                     model.getLighter().dotProductRows(pleProjected, gatedQ.tensor(), pleProjectionWeights, 0, 0,
                             pleLength, 0, model.getConfig().embeddingLength, 0);
                 }
-                model.emitLayerDebug(layerIndex, "ple_projected", pleProjected);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.PLE_PROJECTED, pleProjected);
                 TensorRef pleNormalized = pleNorm.get().forward(pleProjected);
-                model.emitLayerDebug(layerIndex, "ple_normalized", pleNormalized);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.PLE_NORMALIZED, pleNormalized);
                 pleProjected.close();
                 compositeOps.addResidual(pleNormalized, hiddenStates, 1.0f);
                 hiddenStates.close();
-                model.emitLayerDebug(layerIndex, "post_ple", pleNormalized);
+                model.emitLayerDebug(layerIndex, LayerDebugStages.POST_PLE, pleNormalized);
                 return pleNormalized;
             } finally {
                 pleGated.close();
@@ -294,7 +301,7 @@ public class TransformerBlock2 {
         }
     }
 
-    private void applyResidual(TensorRef target, TensorRef residual, String name) {
+    protected void applyResidual(TensorRef target, TensorRef residual, String name) {
         compositeOps.addResidual(target, residual, model.getConfig().residualMultiplier == null
                 ? 1.0f : model.getConfig().residualMultiplier);
     }
@@ -307,7 +314,7 @@ public class TransformerBlock2 {
         return hiddenStates;
     }
 
-    private void emit(String stage, TensorRef tensor) {
+    protected void emit(String stage, TensorRef tensor) {
         model.emitLayerDebug(layerIndex, stage, tensor);
     }
 }
