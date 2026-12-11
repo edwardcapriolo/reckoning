@@ -3,7 +3,11 @@ package io.teknek.reckoning.tensor2;
 import java.lang.foreign.MemorySegment;
 
 abstract class Tensor {
-    /** Returns an opaque device handle, or {@code 0} for CPU storage. */
+    /**
+     * Returns an opaque device handle, or {@code 0} for CPU storage.
+     * View implementations must delegate this to their backing tensor; the default is only
+     * correct for tensors that are actually backed by CPU memory.
+     */
     long deviceHandle() {
         return 0L;
     }

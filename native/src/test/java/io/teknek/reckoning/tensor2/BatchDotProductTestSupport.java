@@ -296,9 +296,12 @@ final class BatchDotProductTestSupport {
                                  TensorRef gpuDenseWeights = gpu.toGpu(denseRowsQ4);
                                  TensorRef gpuDenseResult = gpu.lighter().allocate(DType.F32,
                                          TensorShape.of(1, 2), "gpu")) {
-                                System.out.println("[gpu-q4-view-diagnostic] cpu-transposed " + q4ViewLayout(q4Rows));
-                                System.out.println("[gpu-q4-view-diagnostic] gpu-transposed " + q4ViewLayout(gpuRows));
-                                System.out.println("[gpu-q4-view-diagnostic] gpu-dense " + q4ViewLayout(gpuDenseWeights));
+                                 System.out.println("[gpu-q4-view-diagnostic] cpu-transposed " + q4ViewLayout(q4Rows));
+                                 System.out.println("[gpu-q4-view-diagnostic] gpu-transposed " + q4ViewLayout(gpuRows));
+                                 System.out.println("[gpu-q4-view-diagnostic] gpu-dense " + q4ViewLayout(gpuDenseWeights));
+                                 printQ4Rows("cpu-transposed", q4Rows);
+                                 printQ4Rows("gpu-transposed", gpuRows);
+                                 printQ4Rows("gpu-dense", gpuDenseWeights);
 
                                 long callsBefore = GpuOps.gpuCalls();
                                 gpu.lighter().batchDotProduct(new BatchDotProduct()
@@ -353,6 +356,32 @@ final class BatchDotProductTestSupport {
                 + ",storageOffset0=" + tensor.storageElementOffset(new int[tensor.dims()])
                 + ",storageOffset1=" + tensor.storageElementOffset(secondRow)
                 + ",scale{" + scaleDescription + "}";
+    }
+
+    private static void printQ4Rows(String name, TensorRef tensor) {
+        TensorRef scale = Q4Layout.scale(tensor);
+        System.out.printf("[gpu-q4-view-diagnostic] %s handles payload=%d scale=%d%n",
+                name, tensor.deviceHandle(), scale == null ? 0L : scale.deviceHandle());
+        for (int row = 0; row < tensor.shape().first(); row++) {
+            int payloadOffset = tensor.storageElementOffset(row, 0) / 2;
+            int scaleOffset = scale == null ? -1 : scale.storageElementOffset(row, 0) * DType.F32.size();
+            int scaleRowStride = scale == null ? -1 : scale.stride(0) * DType.F32.size();
+            String values = "gpu".equals(tensor.device()) ? "device-gpu"
+                    : String.format("q4=[%f,%f,%f,%f] scales=%s", tensor.get(row, 0), tensor.get(row, 16),
+                            tensor.get(row, 32), tensor.get(row, 48), scale == null ? "none" : scaleValues(scale, row));
+            System.out.printf("[gpu-q4-view-diagnostic] %s row=%d payloadByteOffset=%d "
+                            + "payloadRowStrideBytes=%d scaleByteOffset=%d scaleRowStrideBytes=%d %s%n",
+                    name, row, payloadOffset, tensor.stride() / 2, scaleOffset, scaleRowStride, values);
+        }
+    }
+
+    private static String scaleValues(TensorRef scale, int row) {
+        StringBuilder values = new StringBuilder("[");
+        for (int column = 0; column < scale.shape().last(); column++) {
+            if (column > 0) values.append(',');
+            values.append(scale.get(row, column));
+        }
+        return values.append(']').toString();
     }
 
     static Stream<Arguments> gpuSharedI8Q4Cases() {

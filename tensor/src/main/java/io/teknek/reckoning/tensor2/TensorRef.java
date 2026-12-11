@@ -333,6 +333,16 @@ public class TensorRef implements AutoCloseable, ReadableTensor {
                 return source.underlying().getMemorySegmentOffset(
                         source.shape().getOffset(coordinates(localCoordinates)));
             }
+
+            /**
+             * Returns the backing tensor's opaque device handle. A view does not own storage;
+             * returning the default zero handle would cause a GPU operation to be rejected and
+             * leave its output unchanged.
+             */
+            @Override
+            long deviceHandle() {
+                return TensorRef.this.deviceHandle();
+            }
         };
         int[] childStrides = slicedStrides(source.strides(), dims.length, childShape);
         TensorRefState childState = new TensorRefState(LeaseState.USED, null, childTensor, childShape,
@@ -383,6 +393,16 @@ public class TensorRef implements AutoCloseable, ReadableTensor {
                 int column = offset % columnLength;
                 int sourceOffset = source.shape().getOffset(row, columnOffset + column);
                 return source.underlying().getMemorySegmentOffset(sourceOffset);
+            }
+
+            /**
+             * Returns the backing tensor's opaque device handle. A view does not own storage;
+             * returning the default zero handle would cause a GPU operation to be rejected and
+             * leave its output unchanged.
+             */
+            @Override
+            long deviceHandle() {
+                return TensorRef.this.deviceHandle();
             }
         };
         int[] sourceStrides = source.strides();

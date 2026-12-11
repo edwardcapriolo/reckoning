@@ -401,11 +401,15 @@ public final class PackedBlockAttention2 {
             model.getLighter().scale(new Scale(scale).target(scoreWindow).offsetAndLength(0, length));
             try (MaxReductionResult maximum = model.getLighter().max(
                          new MaxReduction(scoreWindow).dim(-1).keepDim(true));
-             TensorRef shiftedScores = model.getLighter().subtract(scoreWindow, maximum.values());
-             TensorRef probabilitiesF32 = model.getLighter().softmax(
-                     new Softmax(shiftedScores).dim(-1).dtype(DType.F32))) {
-                if (query.dType() == DType.F32) return probabilitiesF32;
-                return model.getLighter().reshape(probabilitiesF32, query.dType());
+              TensorRef shiftedScores = model.getLighter().subtract(scoreWindow, maximum.values())) {
+                TensorRef probabilitiesF32 = model.getLighter().softmax(
+                        new Softmax(shiftedScores).dim(-1).dtype(DType.F32));
+                if (query.dType() == DType.F32) {
+                    return probabilitiesF32;
+                }
+                try (probabilitiesF32) {
+                    return model.getLighter().reshape(probabilitiesF32, query.dType());
+                }
             }
         }
     }
