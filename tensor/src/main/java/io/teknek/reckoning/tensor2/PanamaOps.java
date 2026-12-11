@@ -33,6 +33,9 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> sigmoid(TensorRef target) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(target)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (target.dType() == DType.BF16) {
             sigmoidBf16(target);
             return Either.Right(null);
@@ -86,6 +89,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     public Either<OpSupport, Void> headwiseMultiply(HeadwiseMultiply operation) {
         TensorRef target = operation.target();
         TensorRef gates = operation.gates();
+        if (!TensorLayouts.supportsCpuRowMajorKernel(target)
+                || !TensorLayouts.supportsCpuRowMajorKernel(gates)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (target.dType() == DType.BF16 && gates.dType() == DType.BF16) {
             headwiseMultiplyBf16(operation);
             return Either.Right(null);
@@ -147,6 +154,9 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     @Override
     public boolean supportsGemmAccumulate(GemmAccumulate operation) {
         return (operation.target().dType() == DType.F32 || operation.target().dType() == DType.BF16)
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.target())
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.left())
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.right())
                 && operation.target().dType() == operation.left().dType()
                 && operation.target().dType() == operation.right().dType()
                 && operation.target().shape().first() == operation.left().shape().first()
@@ -211,6 +221,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> sum(TensorRef input, int row, int offset, int length, TensorRef output) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (input.dType() != DType.F32) {
             return Either.Left(OpSupport.Unsupported);
         }
@@ -251,6 +265,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> neg(TensorRef input, TensorRef output) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (input.dType() != output.dType()
                 || (input.dType() != DType.F32 && input.dType() != DType.BF16)) {
             return Either.Left(OpSupport.Unsupported);
@@ -306,6 +324,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> max(TensorRef input, int row, int offset, int length, TensorRef output) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (input.dType() != DType.F32) {
             return Either.Left(OpSupport.Unsupported);
         }
@@ -333,6 +355,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> argMax(TensorRef input, TensorRef output, int offset, int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (input.dType() != DType.F32) {
             return Either.Left(OpSupport.Unsupported);
         }
@@ -367,6 +393,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(a)
+                || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         boolean supported = a.dType() == DType.F32
                 ? b.dType() == DType.F32 || b.dType() == DType.Q4 || b.dType() == DType.BF16
                 : a.dType() == DType.BF16 && b.dType() == DType.BF16;
@@ -496,6 +526,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     public Either<OpSupport, Void> reshape(TensorRef input, TensorRef output, Threading threading) {
         Preconditions.checkArgument(input.dims() == 2 && output.dims() == 2, "Reshape requires 2D tensors");
         Preconditions.checkArgument(input.shape().equals(output.shape()), "Input and output shapes must match");
+        if (!TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (input.dType() == output.dType()) {
             copySameDType(input, output);
             return Either.Right(null);
@@ -582,31 +616,30 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     }
 
     private void copySameDType(TensorRef input, TensorRef output) {
-        long bytes = physicalBytes(input);
-        output.underlying().getMemorySegment().asSlice(output.memorySegmentOffset(output.shape().getOffset(0, 0)), bytes)
-                .copyFrom(input.underlying().getMemorySegment().asSlice(
-                        input.memorySegmentOffset(input.shape().getOffset(0, 0)), bytes));
+        Preconditions.checkArgument(input.dims() == 2 && output.dims() == 2,
+                "Dense storage copies require rank-2 tensors");
+        long rowBytes = switch (input.dType()) {
+            case Q4 -> input.shape().last() / 2L;
+            default -> (long) input.shape().last() * input.dType().size();
+        };
+        for (int row = 0; row < input.shape().first(); row++) {
+            output.memorySegment().asSlice(memoryOffset(output, row, 0), rowBytes)
+                    .copyFrom(input.memorySegment().asSlice(memoryOffset(input, row, 0), rowBytes));
+        }
         if (input.dType() == DType.I8) {
-            copySidecar(Q8Layout.scale(input), Q8Layout.scale(output));
+            copySidecarRows(Q8Layout.scale(input), Q8Layout.scale(output));
         } else if (input.dType() == DType.Q4) {
-            copySidecar(Q4Layout.scale(input), Q4Layout.scale(output));
+            copySidecarRows(Q4Layout.scale(input), Q4Layout.scale(output));
         }
     }
 
-    private void copySidecar(TensorRef input, TensorRef output) {
+    private void copySidecarRows(TensorRef input, TensorRef output) {
         Preconditions.checkArgument(input != null && output != null, "Quantized tensors require scale sidecars");
-        long bytes = input.shape().size() * DType.F32.size();
-        output.underlying().getMemorySegment().asSlice(output.memorySegmentOffset(output.shape().getOffset(0, 0)), bytes)
-                .copyFrom(input.underlying().getMemorySegment().asSlice(
-                        input.memorySegmentOffset(input.shape().getOffset(0, 0)), bytes));
-    }
-
-    private long physicalBytes(TensorRef tensor) {
-        return switch (tensor.dType()) {
-            case F32, F16, BF16, I8 -> tensor.shape().size() * tensor.dType().size();
-            case Q4 -> tensor.shape().size() / 2;
-            default -> throw new IllegalArgumentException("Unsupported dtype " + tensor.dType());
-        };
+        long rowBytes = (long) input.shape().last() * DType.F32.size();
+        for (int row = 0; row < input.shape().first(); row++) {
+            output.memorySegment().asSlice(memoryOffset(output, row, 0), rowBytes)
+                    .copyFrom(input.memorySegment().asSlice(memoryOffset(input, row, 0), rowBytes));
+        }
     }
 
     private void reshapeF32ToBF16(TensorRef input, TensorRef output) {
@@ -903,6 +936,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> multiplyAccumulate(TensorRef a, TensorRef b, int offset, int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(a)
+                || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (a.dType() != DType.F32 || b.dType() != DType.F32) {
             return Either.Left(OpSupport.Unsupported);
         }
@@ -948,6 +985,11 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         TensorRef result = operation.result();
         TensorRef a = operation.a();
         TensorRef b = operation.b();
+        if (!TensorLayouts.supportsCpuRowMajorKernel(result)
+                || !TensorLayouts.supportsCpuRowMajorKernel(a)
+                || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (result.dType() != DType.F32
                 && !(result.dType() == DType.BF16 && a.dType() == DType.BF16 && b.dType() == DType.BF16)) {
             return Either.Left(OpSupport.Unsupported);
@@ -1091,12 +1133,14 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         TensorRef result = operation.result();
         TensorRef a = operation.a();
         TensorRef b = operation.b();
-        return (a.dType() == DType.F32 && (b.dType() == DType.F32 || b.dType() == DType.BF16)
+        return TensorLayouts.supportsCpuRowMajorKernel(result)
+                && TensorLayouts.supportsCpuRowMajorKernel(a) && TensorLayouts.supportsCpuRowMajorKernel(b)
+                && ((a.dType() == DType.F32 && (b.dType() == DType.F32 || b.dType() == DType.BF16)
                 && result.dType() == DType.F32)
                 || (a.dType() == DType.BF16 && b.dType() == DType.BF16
                 && (result.dType() == DType.F32 || result.dType() == DType.BF16))
                 || (a.dType() == DType.BF16 && b.dType() == DType.F32
-                && result.dType() == DType.F32);
+                && result.dType() == DType.F32));
     }
 
     private Either<OpSupport, Void> chunkedQ4(BatchDotProduct operation) {
@@ -1186,6 +1230,11 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     public Either<OpSupport, Void> dotProductRows(TensorRef output, TensorRef input, TensorRef weights,
             int inputColumnStart, int weightColumnStart, int columnLength, int weightRowStart,
             int weightRowCount, int outputColumnStart) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(output)
+                || !TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(weights)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (output.dType() == DType.F32 && input.dType() == DType.I8 && weights.dType() == DType.Q4) {
             TensorRef inputScale = Q8Layout.scale(input);
             TensorRef weightScale = Q4Layout.scale(weights);
@@ -1316,6 +1365,9 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     @Override
     public Either<OpSupport, Void> saxpy(float alpha, TensorRef x, TensorRef y, int xOffset, int yOffset,
             int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(x) || !TensorLayouts.supportsCpuRowMajorKernel(y)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (x.dType() == DType.BF16 && y.dType() == DType.F32 && y.shape().first() == 1) {
             saxpyBF16F32(alpha, x, 0, y, 0, xOffset, yOffset, length);
             return Either.Right(null);
@@ -1338,6 +1390,11 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     @Override
     public Either<OpSupport, Void> saxpy(TensorRef alpha, TensorRef x, TensorRef y, int xOffset, int yOffset,
             int length, int alphaOffset, int xRowOffset, int batchSize) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(alpha)
+                || !TensorLayouts.supportsCpuRowMajorKernel(x)
+                || !TensorLayouts.supportsCpuRowMajorKernel(y)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (alpha.dType() == DType.BF16 && x.dType() == DType.BF16 && y.dType() == DType.BF16
                 && y.shape().first() == 1) {
             for (int row = 0; row < batchSize; row++) {
@@ -2109,6 +2166,9 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(target)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         Preconditions.checkArgument(offset >= 0 && length >= 0 && offset + length <= target.shape().last());
         if (target.dType() == DType.F32) {
             scaleF32(factor, target, offset, length);

@@ -1077,20 +1077,26 @@ void tensor2_gpu_batch_dot_f32_q4(int64_t scratch_id, int64_t shader, const void
 }
 
 static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int64_t aid, int64_t a2id,
-        int aoffset, int alimit, int64_t bid, int64_t bid2, int boffset, int blimit, int64_t rid,
+        int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
+        int boffset, int blimit, int b2offset, int b2limit, int64_t rid,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
     if (scratch_id < 0 || shader < 0 || aid == 0 || bid == 0 || bid2 == 0 || rid == 0
             || aoffset < 0 || alimit <= aoffset || boffset < 0 || blimit <= boffset
+            || (a2id != 0 && (a2offset < 0 || a2limit <= a2offset))
+            || (a2id != 0 && (a2offset % (int) sizeof(float) != 0
+                    || a2limit % (int) sizeof(float) != 0))
+            || b2offset < 0 || b2limit <= b2offset
+            || b2offset % (int) sizeof(float) != 0 || b2limit % (int) sizeof(float) != 0
             || m <= 0 || n <= 0 || k <= 0 || lda <= 0 || ldb <= 0 || ldc <= 0) {
         return;
     }
     Scratch s = scratch_lookup[scratch_id];
     size_t A_size = (size_t) (alimit - aoffset);
-    size_t A2_size = a2id == 0 ? 8 : (A_size * 4) / Q8_BLOCK_SIZE;
-    size_t A2_offset = a2id == 0 ? 0 : ((size_t) aoffset * 4) / Q8_BLOCK_SIZE;
+    size_t A2_size = a2id == 0 ? 8 : (size_t) (a2limit - a2offset);
+    size_t A2_offset = a2id == 0 ? 0 : (size_t) a2offset;
     size_t B_size = (size_t) (blimit - boffset);
-    size_t B2_size = (B_size * 2 * 4) / Q4_BLOCK_SIZE;
-    size_t B2_offset = ((size_t) boffset * 2 * 4) / Q4_BLOCK_SIZE;
+    size_t B2_size = (size_t) (b2limit - b2offset);
+    size_t B2_offset = (size_t) b2offset;
     size_t result_size = ((size_t) (m - 1) * (size_t) ldc + (size_t) n) * sizeof(float);
     if (A_size > MAX_SCRATCH_SIZE || A2_size > MAX_SCRATCH_SIZE || result_size > MAX_SCRATCH_SIZE
             || result_size > (size_t) rlimit || result_size == 0) {
@@ -1158,17 +1164,19 @@ static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int
 }
 
 void tensor2_gpu_batch_dot_i8_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
-        int aoffset, int alimit, int64_t bid, int64_t bid2, int boffset, int blimit, int64_t r,
+        int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
+        int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
-    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, bid, bid2, boffset, blimit,
-            r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
+    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
+            bid, bid2, boffset, blimit, b2offset, b2limit, r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
 }
 
 void tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
-        int aoffset, int alimit, int64_t bid, int64_t bid2, int boffset, int blimit, int64_t r,
+        int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
+        int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
-    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, bid, bid2, boffset, blimit,
-            r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
+    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
+            bid, bid2, boffset, blimit, b2offset, b2limit, r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
 }
 
 void gpu_gemm_batch(int64_t scratch_id, int64_t shader, int batch_num, const void *a, const void *a2, int aoffset, int alimit, const int64_t *bid, const int64_t *bid2, int boffset, int blimit, float **r, int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc, int m1_optimized) {

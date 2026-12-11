@@ -252,6 +252,50 @@ final class BatchDotProductTestSupport {
         gpuSharedI8Q4CasesMatchCpuOracle((BatchDotProductFuzzCases.Case) values[0], (GemmKernel) values[1]);
     }
 
+    static void gpuQ4LeadingTransposeViewMatchesCpuOracle() {
+        Lighter storage = new Lighter(nullMetricRegistry());
+        try (TensorRef denseWeights = storage.allocate(DType.F32, TensorShape.of(6, 64));
+             TensorRef input = storage.allocate(DType.F32, TensorShape.of(1, 64))) {
+            fill(denseWeights, 3701);
+            fill(input, 3702);
+            try (TensorRef q4Weights = storage.reshape(denseWeights, DType.Q4);
+                 TensorRef q4HeadLayout = storage.view(new ReshapeView().source(q4Weights)
+                         .shape(TensorShape.of(2, 3, 64)));
+                 TensorRef q4Transposed = storage.view(new TransposeView().source(q4HeadLayout)
+                         .dimensions(0, 1));
+                 TensorRef q4Rows = q4Transposed.slice(1)) {
+                Lighter oracle = naiveOnly();
+                try (TensorRef cpuExpected = oracle.allocate(DType.F32, TensorShape.of(1, 2))) {
+                    oracle.batchDotProduct(new BatchDotProduct()
+                            .result(cpuExpected).a(input).b(q4Rows)
+                            .columnLength(64).bRowOffset(0).rowChunkSize(2));
+
+                    try (GpuBatchDotHarness gpu = GpuBatchDotHarness.create();
+                         TensorRef gpuInput = gpu.toGpu(input);
+                         TensorRef gpuQ4Weights = gpu.toGpu(q4Weights);
+                         TensorRef gpuHeadLayout = gpu.lighter().view(new ReshapeView().source(gpuQ4Weights)
+                                 .shape(TensorShape.of(2, 3, 64)));
+                         TensorRef gpuTransposed = gpu.lighter().view(new TransposeView().source(gpuHeadLayout)
+                                 .dimensions(0, 1));
+                         TensorRef gpuRows = gpuTransposed.slice(1);
+                         TensorRef gpuResult = gpu.lighter().allocate(DType.F32, TensorShape.of(1, 2), "gpu")) {
+                        long callsBefore = GpuOps.gpuCalls();
+                        gpu.lighter().batchDotProduct(new BatchDotProduct()
+                                .result(gpuResult).a(gpuInput).b(gpuRows)
+                                .columnLength(64).bRowOffset(0).rowChunkSize(2));
+                        assertEquals(callsBefore + 1, GpuOps.gpuCalls(), "transposed Q4 view must run on GPU");
+                        try (TensorRef actual = gpu.lighter().to(gpuResult, "cpu")) {
+                            for (int row = 0; row < 2; row++) {
+                                assertEquals(cpuExpected.get(0, row), actual.get(0, row), 0.30f,
+                                        "GPU transposed Q4 row=" + row);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     static Stream<Arguments> gpuSharedI8Q4Cases() {
         return BatchDotProductFuzzCases.sharedI8Q4Cases()
                 .flatMap(args -> kernelsFor((BatchDotProductFuzzCases.Case) args.get()[0], DType.I8, DType.Q4,

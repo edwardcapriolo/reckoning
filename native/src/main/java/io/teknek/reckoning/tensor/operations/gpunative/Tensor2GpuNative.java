@@ -27,8 +27,10 @@ public final class Tensor2GpuNative {
             NativeGPU.findOrThrow("tensor2_gpu_batch_dot_f32_q4"), F32_BATCH_DOT);
     private static final FunctionDescriptor DEVICE_BATCH_DOT = FunctionDescriptor.ofVoid(
             NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG,
-            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_LONG, NativeGPU.C_LONG,
-            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_LONG, NativeGPU.C_INT,
+            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
+            NativeGPU.C_LONG, NativeGPU.C_LONG,
+            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
+            NativeGPU.C_LONG, NativeGPU.C_INT,
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT);
     private static final MethodHandle DEVICE_I8_HANDLE = Linker.nativeLinker().downcallHandle(
@@ -65,30 +67,39 @@ public final class Tensor2GpuNative {
     }
 
     public static void batchDotI8Q4Device(long scratchId, long shaderId, long input, long inputScales,
-            int inputOffset, int inputLimit, long weights, long weightScales, int weightOffset, int weightLimit,
-            long result, int resultOffset, int resultLimit, int resultRows, int weightRowOffset, int weightRows,
+            int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
+            long weights, long weightScales, int weightOffset, int weightLimit,
+            int weightScaleOffset, int weightScaleLimit, long result, int resultOffset, int resultLimit,
+            int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
-        invokeDevice(DEVICE_I8_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit, weights,
-                weightScales, weightOffset, weightLimit, result, resultOffset, resultLimit, resultRows,
+        invokeDevice(DEVICE_I8_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+                inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
+                weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                 weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
     }
 
     public static void batchDotF32Q4Device(long scratchId, long shaderId, long input, long inputScales,
-            int inputOffset, int inputLimit, long weights, long weightScales, int weightOffset, int weightLimit,
-            long result, int resultOffset, int resultLimit, int resultRows, int weightRowOffset, int weightRows,
+            int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
+            long weights, long weightScales, int weightOffset, int weightLimit,
+            int weightScaleOffset, int weightScaleLimit, long result, int resultOffset, int resultLimit,
+            int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
-        invokeDevice(DEVICE_F32_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit, weights,
-                weightScales, weightOffset, weightLimit, result, resultOffset, resultLimit, resultRows,
+        invokeDevice(DEVICE_F32_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+                inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
+                weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                 weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
     }
 
     private static void invokeDevice(MethodHandle handle, long scratchId, long shaderId, long input, long inputScales,
-            int inputOffset, int inputLimit, long weights, long weightScales, int weightOffset, int weightLimit,
+            int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
+            long weights, long weightScales, int weightOffset, int weightLimit,
+            int weightScaleOffset, int weightScaleLimit,
             long result, int resultOffset, int resultLimit, int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
         try {
-            handle.invokeExact(scratchId, shaderId, input, inputScales, inputOffset, inputLimit, weights,
-                    weightScales, weightOffset, weightLimit, result, resultOffset, resultLimit, resultRows,
+            handle.invokeExact(scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+                    inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
+                    weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                     weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
         } catch (Throwable e) {
             throw new AssertionError("Tensor2 GPU device downcall failed", e);

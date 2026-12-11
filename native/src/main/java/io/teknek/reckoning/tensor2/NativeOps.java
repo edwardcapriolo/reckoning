@@ -64,7 +64,9 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     @Override
     public Either<OpSupport, Void> exp(TensorRef input, TensorRef output, int offset, int length) {
         if (input.dType() != DType.F32 || output.dType() != DType.F32
-                || !input.shape().equals(output.shape()) || input.dims() != 2) {
+                || !input.shape().equals(output.shape()) || input.dims() != 2
+                || !TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)) {
             return Either.Left(OpSupport.Unsupported);
         }
         int status = Tensor2Native.tensor2_exp_f32(baseSegment(input), baseSegment(output),
@@ -90,6 +92,11 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
         TensorRef result = operation.result();
         TensorRef a = operation.a();
         TensorRef b = operation.b();
+        if (!TensorLayouts.supportsCpuRowMajorKernel(result)
+                || !TensorLayouts.supportsCpuRowMajorKernel(a)
+                || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (operation.kernel() == GemmKernel.ROW) {
             if (result.dType() != DType.F32 && result.dType() != DType.BF16
                     || a.dType() != DType.BF16
@@ -324,6 +331,11 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
                 && operation.input() != null && operation.input().dType() == DType.I8
                 && results[0].dType() == DType.F32 && results[1].dType() == DType.F32
                 && weights[0].dType() == DType.Q4 && weights[1].dType() == DType.Q4
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.input())
+                && TensorLayouts.supportsCpuRowMajorKernel(results[0])
+                && TensorLayouts.supportsCpuRowMajorKernel(results[1])
+                && TensorLayouts.supportsCpuRowMajorKernel(weights[0])
+                && TensorLayouts.supportsCpuRowMajorKernel(weights[1])
                 && Q8Layout.scale(operation.input()) != null && Q4Layout.scale(weights[0]) != null
                 && Q4Layout.scale(weights[1]) != null
                 && operation.inputColumnStart() % Q8Layout.BLOCK_SIZE == 0
@@ -374,7 +386,10 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
                 && operation.qtype() == DType.I8
                 && operation.gate().dType() == DType.F32 && operation.up().dType() == DType.F32
                 && (operation.output() == null || operation.output().dType() == DType.I8)
+                && (operation.output() == null || TensorLayouts.supportsCpuRowMajorKernel(operation.output()))
                 && operation.gate().shape().equals(operation.up().shape())
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.gate())
+                && TensorLayouts.supportsCpuRowMajorKernel(operation.up())
                 && operation.offset() % Q8Layout.BLOCK_SIZE == 0
                 && operation.length() % Q8Layout.BLOCK_SIZE == 0
                 && (operation.output() == null || Q8Layout.scale(operation.output()) != null);
@@ -385,7 +400,10 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
             int inputColumnStart, int weightColumnStart, int columnLength, int weightRowStart,
             int weightRowCount, int outputColumnStart) {
         if (!loaded || (output.dType() != DType.F32 && output.dType() != DType.BF16)
-                || (input.dType() != DType.F32 && input.dType() != DType.BF16 && input.dType() != DType.I8)) {
+                || (input.dType() != DType.F32 && input.dType() != DType.BF16 && input.dType() != DType.I8)
+                || !TensorLayouts.supportsCpuRowMajorKernel(output)
+                || !TensorLayouts.supportsCpuRowMajorKernel(input)
+                || !TensorLayouts.supportsCpuRowMajorKernel(weights)) {
             return Either.Left(OpSupport.Unsupported);
         }
         try {
@@ -511,6 +529,9 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     @Override
     public Either<OpSupport, Void> saxpy(float alpha, TensorRef x, TensorRef y, int xOffset, int yOffset,
             int length) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(x) || !TensorLayouts.supportsCpuRowMajorKernel(y)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (loaded && x.dType() == DType.I8 && y.dType() == DType.F32 && y.shape().first() == 1) {
             TensorRef xScale = Q8Layout.scale(x);
             if (xScale == null || xOffset % Q8Layout.BLOCK_SIZE != 0 || length % Q8Layout.BLOCK_SIZE != 0) {
@@ -544,6 +565,11 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     @Override
     public Either<OpSupport, Void> saxpy(TensorRef alpha, TensorRef x, TensorRef y, int xOffset, int yOffset,
             int length, int alphaOffset, int xRowOffset, int batchSize) {
+        if (!TensorLayouts.supportsCpuRowMajorKernel(alpha)
+                || !TensorLayouts.supportsCpuRowMajorKernel(x)
+                || !TensorLayouts.supportsCpuRowMajorKernel(y)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
         if (loaded && alpha.dType() == DType.F32 && x.dType() == DType.I8 && y.dType() == DType.F32
                 && y.shape().first() == 1) {
             TensorRef xScale = Q8Layout.scale(x);
@@ -581,7 +607,7 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
 
     @Override
     public Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length) {
-        if (!loaded) {
+        if (!loaded || !TensorLayouts.supportsCpuRowMajorKernel(target)) {
             return Either.Left(OpSupport.Unsupported);
         }
         try {

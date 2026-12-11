@@ -1,245 +1,173 @@
-# Lighter And Tensor2
+# Lighter: Reckoning's Java Tensor Library
 
-`Lighter` is Reckoning's newer tensor operation layer. It is intentionally smaller and stricter than the older `TensorOperations` interface.
+Lighter is a stand-alone Java tensor library, published as the `io.teknek.reckoning:tensor` Maven artifact and used inside Reckoning. It is built for the tensor operations that dominate model inference, with an API that can run through four provider implementations:
 
-The design goal is simple: make hot operations explicit, prove them with shared tests, and let each provider either support the operation or reject it. A provider should not quietly fall into a slow path that makes a benchmark look correct while hiding why production is slow.
+- **Panama**: Java Vector API kernels; the default provider when constructing `new Lighter()`.
+- **Native SIMD**: optional native C kernels, reached through generated Java FFM bindings.
+- **GPU**: targeted WebGPU/Dawn kernels for supported device-resident operations.
+- **Naive**: straightforward Java reference operations, primarily useful as a correctness oracle.
 
-## Why Not The Old Delegate Style
+The side-by-side Panama and native SIMD implementations are a distinctive part of Lighter: Java applications can use an in-JVM vector path and an architecture-specific native path through the same operation API. The name is a small wordplay on PyTorch; in British English a torch is a flashlight, too.
 
-The older tensor provider stack made it easy to write defensive code:
+This page describes the current `tensor2` path. Older tensor/provider paths remain in the repository for compatibility, but new tensor work should follow the `tensor2` boundaries unless a legacy caller requires otherwise.
 
-```text
-try native
-if unsupported, delegate to another provider
-if still unsupported, fall back again
-```
+## Why Lighter has a provider boundary
 
-That was useful while building model support, but it had a cost:
+Earlier tensor providers could call one another when they did not support a requested shape. That made bring-up convenient, but it was difficult to tell whether the selected implementation had really handled the operation. A passing test could be rescued by a slower delegate, obscuring both missing capability and performance regressions.
 
-- Easy to fall back.
-- Hard to know which provider actually ran.
-- Hard to optimize because correctness could come from a slow fallback.
-- Hard to reason about performance when a "native" path silently delegated to Panama or naive Java.
-
-That pattern is safe for early bring-up, but it is bad for performance work. It lets us accidentally ship code that works only because a slower provider rescued it.
-
-## The Tensor2 Contract
-
-`tensor2.TensorOps` uses an explicit result:
+Lighter centralizes provider selection. A `TensorOps` method returns either success or `OpSupport.Unsupported`:
 
 ```java
 Either<OpSupport, Void>
 ```
 
-A provider does one of two things:
+- A provider returns `Right(null)` only after it performed the operation.
+- A provider returns `Left(OpSupport.Unsupported)` if it cannot perform the request correctly.
+- Lighter tries configured providers and records success, rejection, elapsed time, and optional provider-observer events.
 
-- Returns `Right(null)` after it performs the operation.
-- Returns `Left(OpSupport.Unsupported)` when it does not support the operation.
+The distinction is important: providers do not silently delegate to one another. Provider ordering and any higher-level rewrite/dispatch logic belong to Lighter and its caller. Successful output alone does not prove which provider ran; use metrics, a provider observer, or a direct provider test when that matters.
 
-`Lighter` owns provider dispatch:
+The API uses builder-shaped operation objects such as `BatchDotProduct`, `Accumulate`, `ArgMax`, and `Neg`. They make operands, ranges, and output ownership visible at the call site. This is the DSL-shaped part of Lighter: the operation is described as data and dispatched to a provider, rather than encoded only as a long positional call.
 
-```java
-Lighter lighter = new Lighter(metricRegistry, Map.of(
-    TensorProviderKind.SIMD, nativeOps,
-    TensorProviderKind.PANAMA, new PanamaOps(),
-    TensorProviderKind.NAIVE, new NaiveOps()
-));
-```
+## Modules and integration boundary
 
-The provider order is explicit. The current tests assert that `SIMD` is tried before `PANAMA` for `batchDotProduct`.
+The relevant module split is:
 
-`Lighter` itself does not know about native code. Native support is injected from the model builder when the native module is present.
+| Module | Responsibility |
+| --- | --- |
+| `tensor` | `TensorRef`, operations/builders, allocator, Panama provider, and Naive provider. |
+| `native` | Native SIMD/GPU providers, C kernels, and generated bindings. |
+| `safetensors` | Safetensors metadata and mapped model-weight loading into `TensorRef`. |
+| `core` | Model/runtime construction and provider wiring. |
 
-## Native Wiring Boundary
+The tensor module does not depend on native C. Runtime construction can discover native support and inject it when available. Applications can also construct a `Lighter` with an explicit provider map. `new Lighter()` uses Panama by default.
 
-The native tensor2 provider lives in the `native` module:
+The artifact is published to Maven Central as `io.teknek.reckoning:tensor`. The module currently targets JDK 25 and compiles with `jdk.incubator.vector` enabled for the Panama implementation. Check Maven Central for the released version rather than copying the repository's development snapshot version.
 
-```text
-native/src/main/java/io/teknek/reckoning/tensor2/NativeOps.java
-```
+## Tensor references, storage, and ownership
 
-The tensor module does not import it and does not reflectively load it.
+`TensorRef` is the Tensor2 handle for a logical tensor. It carries:
 
-`AutoModelForCausaLm` is allowed to do optional native discovery because it already owns model runtime construction. It reflects for `NativeOps`, asks `NativeOps.isAvailable()`, and injects the provider into the model's `Lighter`.
+- shape and dtype;
+- backing storage and device identity;
+- row stride and per-dimension strides for views;
+- parent lifetime for borrowed views;
+- quantization sidecars where applicable.
 
-That keeps the boundary clear:
+Allocated tensors are owned and should be closed. Borrowed/mapped tensors have different ownership rules; a view retains its parent and becomes unusable when the parent closes. Check the specific constructor and lifecycle before closing wrappers or exposing storage to another layer.
 
-- `tensor`: interfaces, Panama, naive, operation objects.
-- `native`: native tensor2 provider and generated jextract bindings.
-- `core`: model builder wires optional native support into a model.
+Safetensors weights can be exposed as read-only mapped `TensorRef` instances, avoiding an eager copy of the dense payload. The `TensorRef` abstraction separates logical shape/indexing from raw storage access, while provider capability checks protect kernels that require a particular layout.
 
-## BatchDotProduct
+## Dtypes and model weights
 
-The first tensor2 operation added for prefill attention is `BatchDotProduct`.
+The current Tensor2 allocator supports:
 
-It computes a block of dot products:
+- dense floating-point tensors: `F32`, `F16`, `BF16`;
+- block-scaled quantized tensors: `I8`, `Q4`.
 
-```text
-result[resultRow, resultColumn] = dot(a[aRow], b[bRow])
-```
+Other values present in the shared `DType` enum (for example boolean and integer dtypes) do not currently have Tensor2 allocator/storage support. Storage availability does not imply that every operation or provider supports every dtype combination: check the operation implementation and provider tests.
 
-with explicit row and column windows:
+### Q4 and I8 storage
 
-```java
-new BatchDotProduct()
-    .result(result)
-    .a(query)
-    .b(keys)
-    .aRowOffset(queryRowStart)
-    .aColumnOffset(queryOffset)
-    .bColumnOffset(kvOffset)
-    .columnLength(headSize)
-    .resultRowOffset(0)
-    .bRowOffset(0)
-    .rowChunkSize(visibleRows);
-```
+Q4 values are packed at four bits per value and are accompanied by F32 scale sidecars. The scale layout is block-based: a scale describes a block of 32 values. I8 tensors also use block scales. Operations that consume quantized data must keep payload and scale offsets aligned and consistent.
 
-The important field is `aRowOffset`. It lets attention multiply a row window from `query` without copying that row window into a temporary tensor.
+Providers explicitly reject unsupported quantized ranges/layouts instead of pretending that packed payload bytes are ordinary dense floats. Views may preserve the quantization axis and sidecar mapping, but a transpose that moves that axis can make the quantized layout noncanonical; such a view can remain readable but raw quantized kernels must reject it unless they explicitly support that mapping.
 
-Before this, tiled attention needed a copied `queryBlock` just because the older batch-dot method could not start reading from a non-zero input row. That was correct, but it created large direct-buffer churn in long prompts.
+For the JQ4 model-file convention, conversion policy, and scale sidecar naming, see [JQ4 tensor format](jq4_tensor_format.md).
 
-## Tensor2 Native SIMD
+## The four providers
 
-The tensor2 native C entrypoint is separate from the old SIMD API:
+### Panama: Java Vector API
 
-```text
-native/src/main/c/tensor2/tensor2_native.h
-native/src/main/c/tensor2/tensor2_native.c
-```
+Panama is Lighter's default Java provider and its production Java baseline. It uses the Java Vector API for vectorized operations, with scalar cleanup where needed for tails. The supported vector species and dtype/kernel combinations are operation-specific. Treat Panama as a real production path: prove its correctness first, then compare other providers against it on realistic shapes.
 
-The exported function is:
+### Native SIMD
 
-```c
-tensor2_status tensor2_batch_dot_f32_f32(...)
-```
+The optional native provider is implemented in `native/src/main/java/io/teknek/reckoning/tensor2/NativeOps.java` and `native/src/main/c/tensor2/`. The native tensor2 path includes AArch64 NEON and x86 AVX-family code paths. It uses FFM bindings to reach C, and can reject unsupported shapes so Lighter can try another configured provider.
 
-It is not a wrapper around the old `gemm_f32` symbol. The implementation is copied/adapted into the tensor2 native file under the tensor2 API.
+Native SIMD is not a complete replacement for Panama. Coverage differs by operation and dtype, and some paths remain Java-side. A startup provider label does not prove every operation ran natively; inspect operation-level provider metrics or run direct-provider tests.
 
-The current implementation supports `F32 x F32` and uses SIMD:
+### GPU
 
-- NEON on ARM/AArch64.
-- AVX512 when available.
-- AVX/FMA on x86 otherwise.
-- Scalar only for final tail elements.
+The GPU provider uses WebGPU/Dawn and requires GPU-resident tensors for operations it supports. Its tensor2 support is targeted rather than general; the current batch-dot GPU path is focused on F32/I8 inputs with Q4 weights and compatible block-aligned layouts. Unsupported operations should be rejected and handled by an available provider at the Lighter boundary.
 
-The Java binding is generated with jextract:
+See [GPU output projection](gpu_output_projection.md) for a model-level example of targeted CPU/GPU execution. Do not describe this as a full GPU model backend.
 
-```text
-native/jextract_tensor2_native.sh
-```
+### Naive
 
-The generated Java files live under:
+Naive implements simple reference behavior in Java. It is useful for tests and small correctness oracles, but it is not suitable as a hidden inference fallback. Provider tests should compare Panama, native SIMD, and GPU implementations directly against an oracle where practical, and should assert that the intended provider actually accepted the request.
 
-```text
-native/src/main/java/io/teknek/reckoning/tensor/operations/tensor2native/
-```
+## Operations and views
 
-## Shared Fuzz Tests
+Lighter offers builder-based tensor operations for common inference work: batch dot products, row projections, accumulation, scaling, reshape/conversion, quantization, and composite operations. The set of operations is intentionally inference-focused rather than a general-purpose replacement for NumPy or a full tensor compiler.
 
-Batch-dot has the same test style as tensor2 multiply-accumulate.
+`BatchDotProduct` computes dot products between rows of A and rows of B. If A has shape `[M, K]` and B has shape `[N, K]`, the result is `[M, N]`; each B row contributes a result column. The operation object carries row/column offsets and range lengths explicitly. In attention, this allows a query-row window to be read without first copying it into a temporary tensor.
 
-The shared case generator is:
+The `tensor2` view APIs include:
 
-```text
-native/src/test/java/io/teknek/reckoning/tensor2/BatchDotProductFuzzCases.java
-```
+- `RowView` for a rank-2 column window;
+- `ReshapeView` for a zero-copy reshape when source strides admit it;
+- `TransposeView` for a zero-copy axis swap.
 
-The fuzzer is:
+Views alias their parent storage and carry logical strides. A Spark-shaped fused Q/K/V projection can be windowed, reshaped into batch/sequence/head dimensions, then transposed so each selected head is a row-strided view into the fused projection. The head-dimension values remain adjacent; sequence rows are separated by the original fused-row stride.
 
-```text
-native/src/test/java/io/teknek/reckoning/tensor2/Tensor2LighterBatchDotProductFuzzTest.java
-```
+Correctness and fast-path support are separate questions. Tests establish view indexing and aliasing, while provider tests establish whether a specific kernel consumes or rejects that stride pattern. Do not assume that because `TensorRef.get(...)` can read a view, every vector/native/GPU operation can use it directly.
 
-It compares providers through `Lighter` against a naive `Lighter` reference.
+## `BatchDotProduct` kernel terminology
 
-Current coverage includes:
+The `GemmKernel` enum describes provider/dispatch strategy; the names do not all denote different tiled matrix-multiply algorithms:
 
-- input row offsets
-- input/output column offsets
-- result row offsets
-- B row offsets
-- row chunks
-- odd sizes and tails
-- fixed cases and randomized fuzz cases
+| Name | Meaning in Tensor2 |
+| --- | --- |
+| `BATCH` | Ask the provider to run its batch-dot path. |
+| `ROW` | Compute output dot products along K. Panama's `RowDotProductGemmer` vectorizes along K; the native BF16 path uses a C row-dot implementation. It is not a cache-blocked matrix kernel. |
+| `CHUNK` | Partition selected B rows/output columns into chunks (currently 64 rows in Panama and native paths), then run the batch kernel for each chunk. `Threading.PROVIDER` can run multiple chunks concurrently. A single chunk adds no parallelism at this layer. |
+| `TILED` | Lighter-level scheduling over selected B rows/output columns using `tileSize` (default 256). For BF16×BF16 it delegates each tile to `ROW`; other supported cases delegate to `BATCH`. This is not currently a cache-tiled GEMM microkernel. |
 
-The tensor2 native path also has a focused native parity test:
+`Threading.NONE` and `Threading.PROVIDER` are independent from the kernel enum. Always report both the requested strategy and actual dispatched path. For example, `Lighter.batchDotProduct` rewrites a default BATCH request with BF16 weights and F32 output to CHUNK + PROVIDER. At 64 or fewer selected B rows, the Panama implementation has only one 64-row chunk, so that rewrite does not parallelize the range.
 
-```text
-native/src/test/java/io/teknek/reckoning/tensor2/NativeOpsBatchDotProductTest.java
-```
+Do not confuse this with `TensorPlan` chunking. `TensorPlan.chunked(operation, offset, length)` divides a general linear range among callback tasks. TensorPlan fused maps can execute several operations chunk-locally, for example activation then multiply, rather than making separate full-tensor passes. `TensorPlan.batchDot(...)` also lowers through the older `TensorOperations.dotProductChunk(...)` abstraction. These workflow/data-range concepts are separate from `GemmKernel.CHUNK`.
 
-## Shot At The Title
+## Testing and observability
 
-Qwen prefill had a very practical problem: even a smallish web page could be slow to prefill. The model could decode reasonably, but prompt ingestion made local agent workflows painful.
+Provider dispatch is observable through Dropwizard metrics and `Lighter.ProviderEvent`. Batch-dot timing CSV can record provider, requested kernel/threading, dtypes, shapes, offsets, and elapsed time when enabled. Those timings characterize the exact invocation, not an abstract kernel independent of scheduling and dispatch.
 
-The direct prefill benchmark made the problem visible without tokenizer, chat template, sampling, or decode noise:
+### Correctness tests
 
-```text
-benchmarks/run-prefill-token-smoke-benchmark.sh
-benchmarks/run-prefill-token-deep-benchmark.sh
-```
+Tensor2 tests include fixed and randomized fuzz cases, direct-provider parity, and Naive-oracle comparisons. Relevant examples include:
 
-The smoke benchmark uses deterministic token IDs and direct `batchForward(...)` calls. That showed Qwen prefill was attention-heavy and CPU utilization was too low.
+- `BatchDotProductDenseTest` and `BatchDotProductPanamaDTypeTest` for dense batch-dot coverage and supported dtype paths;
+- `BatchDotProductQuantizedTest` for quantized batch-dot cases;
+- `Tensor2LighterDotProductRowsFuzzTest` for row-projection cases, offsets, ranges, and dtypes;
+- `Tensor2LighterStridedViewTest` and `Tensor2LighterStridedViewProviderTest` for view metadata/values and provider acceptance/rejection;
+- `Tensor2LighterReshapeFuzzTest` and `Tensor2LighterTransposeTest` for reshape/transpose behavior.
 
-The important attention math is not complicated:
+Keep Panama correctness first. Compare optimized providers directly instead of relying only on Lighter fallback. Cover offsets, tails, odd/non-vector widths, row chunks, block boundaries, and quantization sidecars when relevant. GPU tests should remain present when hardware is unavailable, but report clearly when they were skipped.
 
-```text
-scores = Q_block * K_visible^T
-weights = softmax(scores)
-output = weights * V_visible
-```
+### Performance tests and what they establish
 
-The old shape did too much row-by-row work around the kernel. The improved shape batches the score multiply by query block and head, and then uses tensor2 `BatchDotProduct` so the query tile is read by row offset instead of copied.
+`Tensor2PerformanceGateTest` replays exact fuzz invocations and compares elapsed times against five host-local historical runs. It flags measurements more than 10% above the historical maximum and retries possible outliers. It is a regression gate for those cases, not a cross-provider benchmark or a view-vs-dense comparison.
 
-For Qwen3-4B-JQ4, the clean smoke benchmark moved approximately from:
+The batch-dot fuzz support constructs dense operands. Its timing CSV records operation/provider/kernel/threading and dimensions/offsets, but does not record strides or an `isView` property. Therefore the fuzz gate cannot answer whether a view is slower than materialized contiguous data.
 
-```text
-500-token prefill: ~17.75 tok/s
-```
+`Tensor2ViewPerformanceCharacterizationTest` was added for the specific dense-vs-strided question. It compares dense/dense, view/dense, dense/view, and view/view BF16 Q/K heads with sequence 64, head size 256, and fused width 3072. It includes direct ROW, Lighter default dispatch, and Lighter TILED scheduling, using 3 warmups and 9 timed samples per layout.
 
-to:
+One characterization run on Alpine Linux AArch64/QEMU produced these medians and view-to-dense ratios:
 
-```text
-500-token prefill: ~37 tok/s
-```
+| Path | Provider | Dense/dense | One view | Both views |
+| --- | --- | ---: | ---: | ---: |
+| Direct `ROW` | Panama | 29.5 ms | 1.63–1.66× | 2.27–2.36× |
+| Lighter default (`BATCH` → `CHUNK`) | Panama | 30.0 ms | 1.63–1.73× | 2.23–2.41× |
+| Lighter `TILED` scheduling | Panama | 6.1 ms | 1.40–1.45× | 1.92× |
+| Direct/default | native SIMD | 0.15–0.17 ms | within sample variability | within sample variability |
+| Lighter `TILED` scheduling | native SIMD | 2.8 ms | 1.02–1.06× | 1.05× |
 
-For Qwen3-0.6B-JQ4, the 500-token case moved approximately from:
+These figures are specific to that machine, provider build, shape, and test path; they are not performance promises. In the TILED case, the default tile is 256, so 64 output columns produce one outer tile, then a provider-threaded ROW call. That number includes scheduling/pool overhead and does not demonstrate cache-blocked GEMM. The large Panama-vs-native absolute gap is already present for dense operands; these measurements do not isolate its cause. Use profiling or generated-code inspection before attributing that gap to a specific mechanism.
 
-```text
-~57 tok/s
-```
+## Qwen prefill motivation
 
-to:
+Tensor2 grew from a practical Qwen prefill issue: prompt ingestion spent too much time in row-by-row work and copied windows. `BatchDotProduct` made the hot attention score multiply explicit and allowed the query row range to be passed by offset instead of copying it into a temporary buffer.
 
-```text
-~173 tok/s
-```
+The historical smoke runs recorded in this repository moved Qwen3-4B-JQ4 500-token prefill from about 17.75 to 37 tokens/second, and Qwen3-0.6B-JQ4 from about 57 to 173 tokens/second. These are historical results from their benchmark setups, not current performance baselines. At longer contexts, causal attention still sees increasingly large prefixes; this change did not remove that algorithmic cost.
 
-That is not the end of prefill work. At longer contexts, causal attention still gets more expensive because every later chunk sees a longer prefix. But the work is now much healthier:
-
-- CPU utilization is much higher.
-- The hot multiply is a clean tensor2 operation.
-- The native provider is explicit and tested.
-- Long runs avoid the worst direct-buffer churn from copied query blocks.
-
-Combined with KV-cache work, this is the path toward making local code-agent prompts feel usable instead of waiting on prefill for every moderately sized context.
-
-## What Comes Next
-
-The next tensor2 work should follow the same pattern:
-
-1. Identify one hot primitive with a clean benchmark.
-2. Add a first-class tensor2 operation object.
-3. Implement Naive and Panama providers.
-4. Add shared fuzz cases.
-5. Add NativeOps support in the native module.
-6. Inject native support explicitly from model construction.
-7. Keep old `TensorOperations` out of new semantics unless a legacy caller needs it.
-
-Likely next dtype/provider additions:
-
-- `F32 x I8`
-- `F32 x Q4`
-- `I8 x Q4`
-- reusable scratch for attention score buffers
-- a tensor2 softmax/value-accumulation primitive
+For native dtype paths see [Native SIMD kernels](native_simd_kernels.md); for model-weight encoding see [JQ4 tensor format](jq4_tensor_format.md); for the related higher-level workflow/fusion API see [TensorPlan](../tensor/tensor_plan.md).

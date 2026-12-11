@@ -117,6 +117,96 @@ public class Lighter {
         return source.columnView(operation.columnOffset(), operation.columnLength());
     }
 
+    /** Creates a zero-copy reshape view when the source strides permit the requested shape. */
+    public TensorRef view(ReshapeView operation) {
+        Objects.requireNonNull(operation, "operation");
+        TensorRef source = Objects.requireNonNull(operation.source(), "source");
+        TensorShape targetShape = Objects.requireNonNull(operation.shape(), "shape");
+        Preconditions.checkArgument(!source.shape().isSparse() && !targetShape.isSparse(),
+                "Reshape views do not support sparse tensors");
+        int[] viewStrides = TensorLayouts.reshapeStrides(source.shape(), source.strides(), targetShape);
+        Map<String, TensorRef> sidecars = Map.of();
+        boolean canonicalQuantizedLayout = source.hasCanonicalQuantizedLayout();
+        if (source.dType() == DType.Q4 || source.dType() == DType.I8) {
+            TensorShape targetScaleShape = quantizedScaleShape(source.dType(), targetShape);
+            TensorRef sourceScale = quantizedScale(source);
+            canonicalQuantizedLayout &= targetScaleShape != null && sourceScale != null;
+            if (canonicalQuantizedLayout) {
+                TensorRef scaleView = view(new ReshapeView().source(sourceScale).shape(targetScaleShape));
+                sidecars = Map.of(quantizedScaleName(source.dType()), scaleView);
+            }
+        }
+        java.util.function.Function<int[], int[]> sourceCoordinates = coordinates ->
+                TensorLayouts.coordinates(source.shape(), targetShape.getOffset(coordinates));
+        int[] origin = sourceCoordinates.apply(new int[targetShape.dims()]);
+        return TensorRef.createView(source, targetShape, viewStrides, source.storageElementOffset(origin),
+                sourceCoordinates, sidecars, canonicalQuantizedLayout);
+    }
+
+    /** Creates a zero-copy view that swaps two dimensions without moving the tensor payload. */
+    public TensorRef view(TransposeView operation) {
+        Objects.requireNonNull(operation, "operation");
+        TensorRef source = Objects.requireNonNull(operation.source(), "source");
+        Preconditions.checkArgument(!source.shape().isSparse(), "Transpose views do not support sparse tensors");
+        int first = operation.firstDimension();
+        int second = operation.secondDimension();
+        Preconditions.checkArgument(first >= 0 && first < source.dims()
+                        && second >= 0 && second < source.dims(),
+                "Transpose dimensions are out of bounds");
+        int[] dimensions = source.shape().shapeArray();
+        int value = dimensions[first];
+        dimensions[first] = dimensions[second];
+        dimensions[second] = value;
+        TensorShape targetShape = TensorShape.of(dimensions);
+
+        int[] viewStrides = source.strides();
+        value = viewStrides[first];
+        viewStrides[first] = viewStrides[second];
+        viewStrides[second] = value;
+
+        Map<String, TensorRef> sidecars = Map.of();
+        boolean canonicalQuantizedLayout = source.hasCanonicalQuantizedLayout();
+        if (source.dType() == DType.Q4 || source.dType() == DType.I8) {
+            TensorRef sourceScale = quantizedScale(source);
+            boolean movesQuantizationAxis = first != second
+                    && (first == source.dims() - 1 || second == source.dims() - 1);
+            canonicalQuantizedLayout &= sourceScale != null && !movesQuantizationAxis;
+            if (canonicalQuantizedLayout) {
+                TensorRef scaleView = view(new TransposeView().source(sourceScale).dimensions(first, second));
+                sidecars = Map.of(quantizedScaleName(source.dType()), scaleView);
+            }
+        }
+        int firstAxis = first;
+        int secondAxis = second;
+        java.util.function.Function<int[], int[]> sourceCoordinates = coordinates -> {
+            int[] mapped = java.util.Arrays.copyOf(coordinates, coordinates.length);
+            int coordinate = mapped[firstAxis];
+            mapped[firstAxis] = mapped[secondAxis];
+            mapped[secondAxis] = coordinate;
+            return mapped;
+        };
+        int[] origin = sourceCoordinates.apply(new int[targetShape.dims()]);
+        return TensorRef.createView(source, targetShape, viewStrides, source.storageElementOffset(origin),
+                sourceCoordinates, sidecars, canonicalQuantizedLayout);
+    }
+
+    private static TensorRef quantizedScale(TensorRef tensor) {
+        return tensor.dType() == DType.Q4
+                ? Q4Layout.scale(tensor) : tensor.dType() == DType.I8 ? Q8Layout.scale(tensor) : null;
+    }
+
+    private static String quantizedScaleName(DType dType) {
+        return dType == DType.Q4 ? Q4Layout.SCALE_SIDECAR : Q8Layout.SCALE_SIDECAR;
+    }
+
+    private static TensorShape quantizedScaleShape(DType dType, TensorShape shape) {
+        try {
+            return dType == DType.Q4 ? Q4Layout.scaleShape(shape) : Q8Layout.scaleShape(shape);
+        } catch (IllegalArgumentException unsupportedLayout) {
+            return null;
+        }
+    }
+
     /** Materializes a rank-2 column concatenation into the caller-owned result. */
     public void cat(Cat operation) {
         Objects.requireNonNull(operation, "operation");
@@ -306,6 +396,10 @@ public class Lighter {
         Preconditions.checkArgument(source != null && target != null, "Source and target tensors must be set");
         Preconditions.checkArgument(source.dType() == target.dType(), "Tensor dtypes must match");
         Preconditions.checkArgument(source.shape().equals(target.shape()), "Tensor shapes must match");
+        if (source.isView() || target.isView() || !source.isContiguous() || !target.isContiguous()) {
+            copy(source, 0, target, 0, Math.toIntExact(source.shape().size()));
+            return;
+        }
         target.underlying().getMemorySegment().copyFrom(source.underlying().getMemorySegment());
         if (source.dType() == DType.I8) {
             copyStorage(Q8Layout.scale(source), Q8Layout.scale(target));
@@ -324,6 +418,13 @@ public class Lighter {
                 "Source copy range out of bounds");
         Preconditions.checkArgument((long) targetOffset + length <= target.shape().size(),
                 "Target copy range out of bounds");
+        if (!source.isContiguous() || !target.isContiguous()) {
+            Preconditions.checkArgument(source.dType() != DType.Q4 || source.hasCanonicalQuantizedLayout()
+                            && target.hasCanonicalQuantizedLayout(),
+                    "Q4 partial copies require canonical block/scale layouts");
+            copy(source, sourceOffset, target, targetOffset, length);
+            return;
+        }
         long bytes = source.dType() == DType.Q4
                 ? length / 2L
                 : (long) length * source.dType().size();
@@ -438,23 +539,105 @@ public class Lighter {
         Preconditions.checkArgument(sourceOffset + length <= source.shape().size(), "Source copy range out of bounds");
         Preconditions.checkArgument(destinationOffset + length <= destination.shape().size(),
                 "Destination copy range out of bounds");
-        long bytes = switch (source.dType()) {
-            case Q4 -> {
-                Preconditions.checkArgument(sourceOffset % 2 == 0 && destinationOffset % 2 == 0 && length % 2 == 0,
-                        "Q4 copy ranges must be byte-aligned");
-                yield length / 2L;
-            }
-            default -> (long) length * source.dType().size();
-        };
+        if (source.dType() == DType.I8 || source.dType() == DType.Q4) {
+            Preconditions.checkArgument(source.hasCanonicalQuantizedLayout()
+                            && destination.hasCanonicalQuantizedLayout(),
+                    "Raw quantized copies require canonical block/scale layouts");
+        }
+        if (source.shape().isSparse() || destination.shape().isSparse()
+                || source.isContiguous() && destination.isContiguous()) {
+            copyContiguousRange(source, sourceOffset, destination, destinationOffset, length);
+            return;
+        }
+        copyStridedRange(source, sourceOffset, destination, destinationOffset, length);
+    }
+
+    private void copyContiguousRange(TensorRef source, int sourceOffset, TensorRef destination,
+            int destinationOffset, int length) {
+        long bytes = source.dType() == DType.Q4 ? length / 2L : (long) length * source.dType().size();
+        if (source.dType() == DType.Q4) {
+            Preconditions.checkArgument(sourceOffset % 2 == 0 && destinationOffset % 2 == 0 && length % 2 == 0,
+                    "Q4 copy ranges must be byte-aligned");
+        }
         destination.memorySegment().asSlice(destination.memorySegmentOffset(destinationOffset), bytes)
                 .copyFrom(source.memorySegment().asSlice(source.memorySegmentOffset(sourceOffset), bytes));
         if (source.dType() == DType.I8) {
-            copyQuantizedScale(Q8Layout.scale(source), Q8Layout.scale(destination), Q8Layout.BLOCK_SIZE,
-                    sourceOffset, destinationOffset, length);
+            copyScaleRange(Q8Layout.scale(source), Q8Layout.scale(destination), sourceOffset, destinationOffset,
+                    length, Q8Layout.BLOCK_SIZE);
         } else if (source.dType() == DType.Q4) {
-            copyQuantizedScale(Q4Layout.scale(source), Q4Layout.scale(destination), Q4Layout.BLOCK_SIZE,
-                    sourceOffset, destinationOffset, length);
+            copyScaleRange(Q4Layout.scale(source), Q4Layout.scale(destination), sourceOffset, destinationOffset,
+                    length, Q4Layout.BLOCK_SIZE);
         }
+    }
+
+    /** Copies a logical range as contiguous final-dimension runs through row-strided views. */
+    private void copyStridedRange(TensorRef source, int sourceOffset, TensorRef destination,
+            int destinationOffset, int length) {
+        Preconditions.checkArgument(!source.shape().isSparse() && !destination.shape().isSparse(),
+                "Copying strided sparse tensors is unsupported");
+        Preconditions.checkArgument(source.isLastDimensionContiguous() && destination.isLastDimensionContiguous(),
+                "Strided copies require unit stride in the final dimension");
+        if (source.dType() == DType.I8 || source.dType() == DType.Q4) {
+            Preconditions.checkArgument(source.hasCanonicalQuantizedLayout()
+                            && destination.hasCanonicalQuantizedLayout(),
+                    "Raw quantized copies require canonical block/scale layouts");
+        }
+
+        int remaining = length;
+        int sourcePosition = sourceOffset;
+        int destinationPosition = destinationOffset;
+        while (remaining > 0) {
+            int[] sourceCoordinates = TensorLayouts.coordinates(source.shape(), sourcePosition);
+            int[] destinationCoordinates = TensorLayouts.coordinates(destination.shape(), destinationPosition);
+            int sourceLastDimension = sourceCoordinates.length - 1;
+            int destinationLastDimension = destinationCoordinates.length - 1;
+            int sourceRun = source.shape().dim(sourceLastDimension) - sourceCoordinates[sourceLastDimension];
+            int destinationRun = destination.shape().dim(destinationLastDimension)
+                    - destinationCoordinates[destinationLastDimension];
+            int runLength = Math.min(remaining, Math.min(sourceRun, destinationRun));
+
+            if (source.dType() == DType.I8 || source.dType() == DType.Q4) {
+                int blockSize = source.dType() == DType.Q4 ? Q4Layout.BLOCK_SIZE : Q8Layout.BLOCK_SIZE;
+                Preconditions.checkArgument(sourceCoordinates[sourceLastDimension] % blockSize == 0
+                                && destinationCoordinates[destinationLastDimension] % blockSize == 0
+                                && runLength % blockSize == 0,
+                        "Quantized strided copies must preserve complete quantization blocks");
+            }
+
+            int sourceElementOffset = source.shape().getOffset(sourceCoordinates);
+            int destinationElementOffset = destination.shape().getOffset(destinationCoordinates);
+            long bytes = source.dType() == DType.Q4
+                    ? runLength / 2L : (long) runLength * source.dType().size();
+            destination.memorySegment().asSlice(destination.memorySegmentOffset(destinationElementOffset), bytes)
+                    .copyFrom(source.memorySegment().asSlice(source.memorySegmentOffset(sourceElementOffset), bytes));
+            copyQuantizedRunSidecar(source, sourceCoordinates, destination, destinationCoordinates, runLength);
+
+            sourcePosition += runLength;
+            destinationPosition += runLength;
+            remaining -= runLength;
+        }
+    }
+
+    private void copyQuantizedRunSidecar(TensorRef source, int[] sourceCoordinates, TensorRef destination,
+            int[] destinationCoordinates, int runLength) {
+        if (source.dType() != DType.I8 && source.dType() != DType.Q4) {
+            return;
+        }
+        int blockSize = source.dType() == DType.Q4 ? Q4Layout.BLOCK_SIZE : Q8Layout.BLOCK_SIZE;
+        TensorRef sourceScale = quantizedScale(source);
+        TensorRef destinationScale = quantizedScale(destination);
+        Preconditions.checkArgument(sourceScale != null && destinationScale != null,
+                "Quantized scale sidecars are required");
+        int[] sourceScaleCoordinates = java.util.Arrays.copyOf(sourceCoordinates, sourceCoordinates.length);
+        int[] destinationScaleCoordinates = java.util.Arrays.copyOf(destinationCoordinates,
+                destinationCoordinates.length);
+        sourceScaleCoordinates[sourceScaleCoordinates.length - 1] /= blockSize;
+        destinationScaleCoordinates[destinationScaleCoordinates.length - 1] /= blockSize;
+        long scaleBytes = (long) (runLength / blockSize) * DType.F32.size();
+        destinationScale.memorySegment().asSlice(destinationScale.memorySegmentOffset(
+                        destinationScale.shape().getOffset(destinationScaleCoordinates)), scaleBytes)
+                .copyFrom(sourceScale.memorySegment().asSlice(sourceScale.memorySegmentOffset(
+                        sourceScale.shape().getOffset(sourceScaleCoordinates)), scaleBytes));
     }
 
     /**

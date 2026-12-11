@@ -45,6 +45,10 @@ public final class GpuOps implements TensorOps, AutoCloseable {
         if (operation.result().dType() != DType.F32 || operation.a().dType() != DType.I8
                 && operation.a().dType() != DType.F32 || operation.b().dType() != DType.Q4 || operation.a().dims() != 2
                 || operation.b().dims() != 2 || operation.result().dims() != 2
+                || operation.result().isView()
+                || !TensorLayouts.supportsRowMajorKernel(operation.a())
+                || !TensorLayouts.supportsRowMajorKernel(operation.b())
+                || !TensorLayouts.supportsRowMajorKernel(operation.result())
                 || operation.kernel() != GemmKernel.BATCH
                 || !"gpu".equals(operation.a().device()) || !"gpu".equals(operation.b().device())
                 || !"gpu".equals(operation.result().device())
@@ -63,9 +67,22 @@ public final class GpuOps implements TensorOps, AutoCloseable {
             int m = operation.result().shape().first();
             int n = operation.rowChunkSize();
             int aOffset = byteOffset(operation.a(), operation.aRowOffset(), operation.aColumnOffset());
-            int aLimit = byteOffset(operation.a(), operation.aRowOffset() + m, operation.aColumnOffset());
+            int aLimit = byteLimit(operation.a(), operation.aRowOffset(), m, operation.aColumnOffset(),
+                    operation.columnLength());
             int bOffset = byteOffset(operation.b(), operation.bRowOffset(), operation.bColumnOffset());
-            int bLimit = byteOffset(operation.b(), operation.bRowOffset() + n, operation.bColumnOffset());
+            int bLimit = byteLimit(operation.b(), operation.bRowOffset(), n, operation.bColumnOffset(),
+                    operation.columnLength());
+            int inputScaleOffset = inputScale == null ? 0
+                    : scaleByteOffset(inputScale, operation.aRowOffset(), operation.aColumnOffset()
+                            / Q8Layout.BLOCK_SIZE);
+            int inputScaleLimit = inputScale == null ? 0
+                    : scaleByteLimit(inputScale, operation.aRowOffset(), m, operation.aColumnOffset()
+                            / Q8Layout.BLOCK_SIZE, operation.columnLength() / Q8Layout.BLOCK_SIZE);
+            int weightScaleOffset = scaleByteOffset(weightScale, operation.bRowOffset(), operation.bColumnOffset()
+                    / Q4Layout.BLOCK_SIZE);
+            int weightScaleLimit = scaleByteLimit(weightScale, operation.bRowOffset(), n,
+                    operation.bColumnOffset() / Q4Layout.BLOCK_SIZE,
+                    operation.columnLength() / Q4Layout.BLOCK_SIZE);
             int resultOffset = operation.result().shape().sparseColumnOffset()
                     - operation.b().shape().sparseRowOffset() - operation.resultRowOffset();
             int resultLimit = Math.toIntExact(operation.result().shape().size() * (long) DType.F32.size());
@@ -73,14 +90,17 @@ public final class GpuOps implements TensorOps, AutoCloseable {
                 if (operation.a().dType() == DType.I8) {
                     Tensor2GpuNative.batchDotI8Q4Device(state.scratchId, state.i8ShaderId,
                             operation.a().deviceHandle(), inputScale.deviceHandle(), aOffset, aLimit,
+                            inputScaleOffset, inputScaleLimit,
                             operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
+                            weightScaleOffset, weightScaleLimit,
                             operation.result().deviceHandle(), resultOffset, resultLimit, m,
                             operation.bRowOffset(), n, operation.columnLength(), operation.a().stride(),
                             operation.b().stride(), operation.result().stride());
                 } else {
                     Tensor2GpuNative.batchDotF32Q4Device(state.scratchId, state.f32ShaderId,
                             operation.a().deviceHandle(), 0L, aOffset, aLimit,
-                            operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
+                            0, 0, operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
+                            weightScaleOffset, weightScaleLimit,
                             operation.result().deviceHandle(), resultOffset, resultLimit, m,
                             operation.bRowOffset(), n, operation.columnLength(),
                             operation.a().stride(), operation.b().stride(), operation.result().stride());
@@ -101,6 +121,8 @@ public final class GpuOps implements TensorOps, AutoCloseable {
     @Override
     public Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length) {
         if (target == null || target.dType() != DType.F32 || target.dims() != 2
+                || target.isView()
+                || !TensorLayouts.supportsRowMajorKernel(target)
                 || !"gpu".equals(target.device()) || target.deviceHandle() == 0L
                 || offset < 0 || length <= 0 || offset > target.shape().last() - length
                 || !Float.isFinite(factor)) {
@@ -131,8 +153,30 @@ public final class GpuOps implements TensorOps, AutoCloseable {
     }
 
     private static int byteOffset(TensorRef tensor, int row, int column) {
-        long offset = tensor.shape().getOffset(row, column);
+        long offset = tensor.storageElementOffset(row, column);
         return Math.toIntExact(tensor.dType() == DType.Q4 ? offset / 2L : offset * tensor.dType().size());
+    }
+
+    private static int byteLimit(TensorRef tensor, int row, int rows, int column, int columns) {
+        int lastRow = row + rows - 1;
+        int lastColumn = column + columns - 1;
+        long endElement = (long) tensor.storageElementOffset(lastRow, lastColumn)
+                + tensor.stride(tensor.dims() - 1);
+        long endBytes = tensor.dType() == DType.Q4 ? (endElement + 1) / 2
+                : endElement * tensor.dType().size();
+        return Math.toIntExact(endBytes);
+    }
+
+    private static int scaleByteOffset(TensorRef scale, int row, int column) {
+        return Math.toIntExact((long) scale.storageElementOffset(row, column) * DType.F32.size());
+    }
+
+    private static int scaleByteLimit(TensorRef scale, int row, int rows, int column, int columns) {
+        int lastRow = row + rows - 1;
+        int lastColumn = column + columns - 1;
+        long endElement = (long) scale.storageElementOffset(lastRow, lastColumn)
+                + scale.stride(scale.dims() - 1);
+        return Math.toIntExact(endElement * DType.F32.size());
     }
 
     private static RuntimeState state() {

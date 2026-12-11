@@ -50,8 +50,8 @@ class Allocator {
                 throw new IllegalArgumentException("Device allocator returned an invalid handle");
             }
             return new TensorRef(new TensorRefState(LeaseState.USED, this,
-                    new GpuTensor(handle, dType, shape, stride(shape)), shape, dType, stride(shape), device,
-                    sidecars, null));
+                    new GpuTensor(handle, dType, shape, stride(shape)), shape, dType, stride(shape), 0,
+                    TensorLayouts.strides(shape, stride(shape)), device, sidecars, true, null));
         }
         if (dType == DType.I8 || dType == DType.Q4) {
             return allocateQuantized(dType, shape, device, zero);
@@ -88,7 +88,7 @@ class Allocator {
             tensor = newTensor(dType, shape);
         }
         TensorRef ref = new TensorRef(new TensorRefState(LeaseState.USED, this, tensor, shape, dType, stride(shape),
-                device, sidecars, null));
+                0, TensorLayouts.strides(shape, stride(shape)), device, sidecars, true, null));
         if (zero) {
             clear(ref);
         }

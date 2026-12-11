@@ -15,4 +15,9 @@ class BatchDotProductGpuTest {
     void gpuSingleSharedI8Q4CaseMatchesCpuOracle() {
         BatchDotProductTestSupport.gpuSingleSharedI8Q4CaseMatchesCpuOracle();
     }
+
+    @Test
+    void gpuQ4LeadingTransposeViewMatchesCpuOracle() {
+        BatchDotProductTestSupport.gpuQ4LeadingTransposeViewMatchesCpuOracle();
+    }
 }
