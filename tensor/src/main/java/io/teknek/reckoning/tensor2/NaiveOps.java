@@ -4,6 +4,8 @@ import com.google.common.base.Preconditions;
 import io.teknek.reckoning.DType;
 import io.teknek.dysfx.Either;
 
+import java.util.Arrays;
+
 class NaiveOps implements TensorOps {
 
     @Override
@@ -94,6 +96,102 @@ class NaiveOps implements TensorOps {
             maximum = Math.max(maximum, input.get(row, column));
         }
         output.set(maximum, 0, 0);
+        return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> maxReduction(MaxReduction operation) {
+        TensorRef input = operation.source();
+        TensorRef values = operation.values();
+        TensorRef indices = operation.indices();
+        operation.validate();
+        if (!"cpu".equals(input.device()) || input.shape().isSparse()
+                || values.shape().isSparse() || indices.shape().isSparse()) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        int lastDimension = input.dims() - 1;
+        for (int row = 0; row < rows; row++) {
+            int[] inputCoordinates = TensorLayouts.coordinates(input.shape(), row * columns);
+            float maximum = input.get(inputCoordinates);
+            int maximumIndex = 0;
+            for (int column = 1; column < columns; column++) {
+                inputCoordinates[lastDimension] = column;
+                float value = input.get(inputCoordinates);
+                if (Float.isNaN(value)) {
+                    if (!Float.isNaN(maximum)) {
+                        maximum = value;
+                        maximumIndex = column;
+                    }
+                } else if (!Float.isNaN(maximum) && value > maximum) {
+                    maximum = value;
+                    maximumIndex = column;
+                }
+            }
+            int[] outputCoordinates = TensorLayouts.coordinates(values.shape(), row);
+            values.set(maximum, outputCoordinates);
+            indices.set(maximumIndex, TensorLayouts.coordinates(indices.shape(), row));
+        }
+        return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> subtract(Subtract operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        if (!"cpu".equals(left.device()) || left.shape().isSparse() || right.shape().isSparse()
+                || output.shape().isSparse()) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = left.shape().last();
+        int rows = Math.toIntExact(left.size() / columns);
+        int lastDimension = left.dims() - 1;
+        for (int row = 0; row < rows; row++) {
+            int[] leftCoordinates = TensorLayouts.coordinates(left.shape(), row * columns);
+            int[] rightCoordinates = Arrays.copyOf(leftCoordinates, leftCoordinates.length);
+            rightCoordinates[lastDimension] = 0;
+            float rowMaximum = right.get(rightCoordinates);
+            for (int column = 0; column < columns; column++) {
+                leftCoordinates[lastDimension] = column;
+                output.set(left.get(leftCoordinates) - rowMaximum, leftCoordinates);
+            }
+        }
+        return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> softmax(Softmax operation) {
+        operation.validate();
+        TensorRef input = operation.source();
+        TensorRef output = operation.output();
+        if (!"cpu".equals(input.device()) || input.shape().isSparse() || output.shape().isSparse()) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        for (int row = 0; row < rows; row++) {
+            int[] coordinates = TensorLayouts.coordinates(input.shape(), row * columns);
+            float maximum = input.get(coordinates);
+            for (int column = 1; column < columns; column++) {
+                coordinates[coordinates.length - 1] = column;
+                maximum = Math.max(maximum, input.get(coordinates));
+            }
+            float sum = 0.0f;
+            for (int column = 0; column < columns; column++) {
+                coordinates[coordinates.length - 1] = column;
+                float exponential = (float) Math.exp(input.get(coordinates) - maximum);
+                output.set(exponential, coordinates);
+                sum += exponential;
+            }
+            for (int column = 0; column < columns; column++) {
+                coordinates[coordinates.length - 1] = column;
+                output.set(output.get(coordinates) / sum, coordinates);
+            }
+        }
         return Either.Right(null);
     }
 

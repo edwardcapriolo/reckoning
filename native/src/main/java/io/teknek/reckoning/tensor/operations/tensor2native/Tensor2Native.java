@@ -1378,6 +1378,134 @@ public class Tensor2Native extends Tensor2Native$shared {
         }
     }
 
+    private static class tensor2_max_last_dim_f32 {
+        public static final FunctionDescriptor DESC = FunctionDescriptor.of(
+            Tensor2Native.C_INT,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_INT,
+            Tensor2Native.C_INT
+        );
+
+        public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("tensor2_max_last_dim_f32");
+        public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
+    }
+
+    /**
+     * Function descriptor for:
+     * {@snippet lang=c :
+     * tensor2_status tensor2_max_last_dim_f32(const float *input, float *values, float *indices, int rows, int columns)
+     * }
+     */
+    public static FunctionDescriptor tensor2_max_last_dim_f32$descriptor() {
+        return tensor2_max_last_dim_f32.DESC;
+    }
+
+    public static MethodHandle tensor2_max_last_dim_f32$handle() {
+        return tensor2_max_last_dim_f32.HANDLE;
+    }
+
+    public static MemorySegment tensor2_max_last_dim_f32$address() {
+        return tensor2_max_last_dim_f32.ADDR;
+    }
+
+    public static int tensor2_max_last_dim_f32(MemorySegment input, MemorySegment values,
+            MemorySegment indices, int rows, int columns) {
+        var mh$ = tensor2_max_last_dim_f32.HANDLE;
+        try {
+            if (TRACE_DOWNCALLS) {
+                traceDowncall("tensor2_max_last_dim_f32", input, values, indices, rows, columns);
+            }
+            return (int) mh$.invokeExact(input, values, indices, rows, columns);
+        } catch (Error | RuntimeException ex) {
+            throw ex;
+        } catch (Throwable ex$) {
+            throw new AssertionError("should not reach here", ex$);
+        }
+    }
+
+    private static class tensor2_subtract_row_max_f32 {
+        public static final FunctionDescriptor DESC = FunctionDescriptor.of(
+            Tensor2Native.C_INT,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_INT,
+            Tensor2Native.C_INT
+        );
+
+        public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("tensor2_subtract_row_max_f32");
+        public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
+    }
+
+    public static FunctionDescriptor tensor2_subtract_row_max_f32$descriptor() {
+        return tensor2_subtract_row_max_f32.DESC;
+    }
+
+    public static MethodHandle tensor2_subtract_row_max_f32$handle() {
+        return tensor2_subtract_row_max_f32.HANDLE;
+    }
+
+    public static MemorySegment tensor2_subtract_row_max_f32$address() {
+        return tensor2_subtract_row_max_f32.ADDR;
+    }
+
+    public static int tensor2_subtract_row_max_f32(MemorySegment scores, MemorySegment rowMaximum,
+            MemorySegment output, int rows, int columns) {
+        var mh$ = tensor2_subtract_row_max_f32.HANDLE;
+        try {
+            if (TRACE_DOWNCALLS) {
+                traceDowncall("tensor2_subtract_row_max_f32", scores, rowMaximum, output, rows, columns);
+            }
+            return (int) mh$.invokeExact(scores, rowMaximum, output, rows, columns);
+        } catch (Error | RuntimeException ex) {
+            throw ex;
+        } catch (Throwable ex$) {
+            throw new AssertionError("should not reach here", ex$);
+        }
+    }
+
+    private static class tensor2_softmax_last_dim_f32 {
+        public static final FunctionDescriptor DESC = FunctionDescriptor.of(
+            Tensor2Native.C_INT,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_POINTER,
+            Tensor2Native.C_INT,
+            Tensor2Native.C_INT
+        );
+
+        public static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("tensor2_softmax_last_dim_f32");
+        public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
+    }
+
+    public static FunctionDescriptor tensor2_softmax_last_dim_f32$descriptor() {
+        return tensor2_softmax_last_dim_f32.DESC;
+    }
+
+    public static MethodHandle tensor2_softmax_last_dim_f32$handle() {
+        return tensor2_softmax_last_dim_f32.HANDLE;
+    }
+
+    public static MemorySegment tensor2_softmax_last_dim_f32$address() {
+        return tensor2_softmax_last_dim_f32.ADDR;
+    }
+
+    public static int tensor2_softmax_last_dim_f32(MemorySegment input, MemorySegment output,
+            int rows, int columns) {
+        var mh$ = tensor2_softmax_last_dim_f32.HANDLE;
+        try {
+            if (TRACE_DOWNCALLS) {
+                traceDowncall("tensor2_softmax_last_dim_f32", input, output, rows, columns);
+            }
+            return (int) mh$.invokeExact(input, output, rows, columns);
+        } catch (Error | RuntimeException ex) {
+            throw ex;
+        } catch (Throwable ex$) {
+            throw new AssertionError("should not reach here", ex$);
+        }
+    }
+
     private static class tensor2_sum_f32 {
         public static final FunctionDescriptor DESC = FunctionDescriptor.of(
             Tensor2Native.C_FLOAT,

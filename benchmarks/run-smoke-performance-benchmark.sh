@@ -87,6 +87,7 @@ QWEN06_TP_MAX_RANKS_PER_WORKER=${QWEN06_TP_MAX_RANKS_PER_WORKER:-2}
 QWEN4B_CONFIG=${QWEN4B_CONFIG:-"$SCRIPT_DIR/benchmarks/configs/qwen3-4b-jq4.json"}
 GEMMA2_CONFIG=${GEMMA2_CONFIG:-""}
 
+#run_model spark-x2-6-1.7b XHToken Spark-X2.6-1.7B "$SCRIPT_DIR/benchmarks/configs/spark-x2.6-1.7b-jq4-on-demand.json"
 run_model qwen06b edwardcapriolo Qwen3-0.6B-JQ4 "$QWEN06_CONFIG"
 run_model qwen4b edwardcapriolo Qwen3-4B-JQ4 "$QWEN4B_CONFIG"
 run_model gemma2b tjake gemma-2-2b-it-JQ4 "$GEMMA2_CONFIG"

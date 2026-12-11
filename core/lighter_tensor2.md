@@ -103,6 +103,67 @@ Lighter offers builder-based tensor operations for common inference work: batch 
 
 `BatchDotProduct` computes dot products between rows of A and rows of B. If A has shape `[M, K]` and B has shape `[N, K]`, the result is `[M, N]`; each B row contributes a result column. The operation object carries row/column offsets and range lengths explicitly. In attention, this allows a query-row window to be read without first copying it into a temporary tensor.
 
+### Spark max reduction
+
+`Lighter.max(new MaxReduction(input).dim(-1).keepDim(true))` implements Spark's
+`input.max(dim=-1, keepdim=True)` call and returns a `MaxReductionResult` pair:
+
+- `values`: maximum values with the last dimension retained at size one and the input dtype preserved;
+- `indices`: zero-based first-maximum positions with the same retained-dimension shape.
+
+The current provider kernels accept `dim=-1`. `keepDim=false` is supported when the squeezed output remains rank two or greater; Tensor2 currently cannot represent rank-one outputs. The all-dimensions and elementwise `torch.max` overloads are separate operations and are not needed by this Spark call.
+
+PyTorch returns max indices as `int64`. Tensor2 does not yet support I64 tensor storage/access, so the current indices tensor uses F32. This is an explicit temporary dtype deviation, not PyTorch dtype parity. F32 represents every integer exactly only through `2^24`; Spark's configured context bound is below that, but general I64 index support is still required for a faithful tensor dtype contract. Add Tensor2 I64 support and change this output to I64 before treating the operation as fully dtype-faithful.
+
+The current reduction kernels support the last dimension of dense, contiguous CPU tensors. Panama handles F32, BF16, and F16 with Java vectors and provider-pool row scheduling. Native SIMD handles F32; unsupported Native dtypes fall through to another configured provider. Naive is the correctness reference. Spark's `eager_attention_forward` consumes `.values`; Lighter retains both tuple outputs.
+
+### Spark attention softmax operation order
+
+The source sequence is kept as separate Lighter calls:
+
+```java
+try (MaxReductionResult max = lighter.max(new MaxReduction(attnWeights).dim(-1).keepDim(true));
+     TensorRef shifted = lighter.subtract(attnWeights, max.values());
+     TensorRef probabilitiesF32 = lighter.softmax(new Softmax(shifted).dim(-1).dtype(DType.F32));
+     TensorRef probabilities = lighter.reshape(probabilitiesF32, query.dType())) {
+    // probabilities is the result of query-dtype cast, corresponding to .to(query.dtype)
+}
+```
+
+`subtract` is out-of-place, like PyTorch tensor subtraction. `softmax` computes and returns F32 probabilities; the dtype conversion is a separate `reshape` call, matching the source's `.to(query.dtype)`. The existing `CompositeOps.scaledSoftMax` combines stabilization, exponentiation, and normalization and is retained as the performance/correctness comparison baseline. It is a composite Java implementation, not a native fused softmax kernel. Panama supports the separate operations for F32/BF16/F16; Native SIMD currently supports F32.
+
+`TorchAttentionSoftmaxTest` checks the separate sequence against a scalar F32 softmax reference and compares it with `scaledSoftMax`. `TorchAttentionSoftmaxNativeTest` checks the Native F32 path. `TorchSoftmaxPerformanceCharacterizationTest` reports two warmups and five-sample medians for fused and separate paths. One run on Alpine Linux AArch64/QEMU produced:
+
+| Provider | Dtype | Shape `[rows, columns]` | Fused (µs) | Separate (µs) | Separate / fused |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Panama | F32 | `[1, 512]` | 379.38 | 2,297.71 | 6.06× |
+| Panama | F32 | `[1, 4096]` | 1,382.43 | 2,511.37 | 1.82× |
+| Panama | F32 | `[32, 2048]` | 10,359.57 | 20,199.78 | 1.95× |
+| Panama | BF16 | `[1, 512]` | 922.85 | 3,257.97 | 3.53× |
+| Panama | BF16 | `[1, 4096]` | 1,483.63 | 4,095.10 | 2.76× |
+| Panama | BF16 | `[32, 2048]` | 12,805.93 | 16,225.55 | 1.27× |
+| Native SIMD | F32 | `[1, 512]` | 58.06 | 22.95 | 0.40× |
+| Native SIMD | F32 | `[1, 4096]` | 370.56 | 35.40 | 0.10× |
+| Native SIMD | F32 | `[32, 2048]` | 5,727.42 | 271.94 | 0.05× |
+
+In this run, Panama's fused path was faster for all measured shapes; Native F32's separate path was faster. These are one-run characterization results, not a stable performance claim. Native SIMD currently supports only F32 for the separate operations; BF16/F16 requests fall through to Panama. Its Linux softmax uses SIMD for max/subtract/sum/scale, with scalar `expf` in the existing native exponential helper.
+
+A subsequent user-run on macOS ARM64 with the native library showed a materially different Native result; macOS uses Accelerate `vvexpf` in `exp_f32`, unlike the scalar Linux `expf` path above:
+
+| Provider | Dtype | Shape `[rows, columns]` | Fused (µs) | Separate (µs) | Separate / fused |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Panama | F32 | `[1, 512]` | 553.17 | 3,086.08 | 5.58× |
+| Panama | F32 | `[1, 4096]` | 1,407.83 | 2,760.54 | 1.96× |
+| Panama | F32 | `[32, 2048]` | 9,195.00 | 12,874.04 | 1.40× |
+| Panama | BF16 | `[1, 512]` | 933.38 | 3,667.13 | 3.93× |
+| Panama | BF16 | `[1, 4096]` | 1,424.33 | 3,521.83 | 2.47× |
+| Panama | BF16 | `[32, 2048]` | 13,513.17 | 16,654.79 | 1.23× |
+| Native SIMD | F32 | `[1, 512]` | 61.25 | 40.96 | 0.67× |
+| Native SIMD | F32 | `[1, 4096]` | 353.54 | 47.83 | 0.14× |
+| Native SIMD | F32 | `[32, 2048]` | 5,460.21 | 152.38 | 0.03× |
+
+This confirms the provider/runtime difference materially changes the comparison: the separate Native path is faster on the supplied macOS ARM64 run, while Panama's fused path remains faster in these measurements. This is also one characterization run, so treat the numbers as host-specific.
+
 The `tensor2` view APIs include:
 
 - `RowView` for a rank-2 column window;

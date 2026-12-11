@@ -337,6 +337,26 @@ tensor2_status tensor2_exp_f32(
         int input_stride,
         int output_stride);
 
+tensor2_status tensor2_max_last_dim_f32(
+        const float *input,
+        float *values,
+        float *indices,
+        int rows,
+        int columns);
+
+tensor2_status tensor2_subtract_row_max_f32(
+        const float *scores,
+        const float *row_maximum,
+        float *output,
+        int rows,
+        int columns);
+
+tensor2_status tensor2_softmax_last_dim_f32(
+        const float *input,
+        float *output,
+        int rows,
+        int columns);
+
 float tensor2_sum_f32(
         const float *input,
         int row,

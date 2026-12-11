@@ -360,97 +360,95 @@ void argmax_f32(const float *input, float *output, int row, int offset, int leng
     const float *base = input + row * input_stride;
     const int limit = offset + length;
     int max_index = offset;
-    float max_value = base[offset];
+    float max_value = -INFINITY;
     int i = offset;
 #if defined(__ARM_NEON__)
-    if (length >= 4) {
-        const uint32_t lane_init[4] = {0, 1, 2, 3};
-        const uint32x4_t lanes = vld1q_u32(lane_init);
-        float32x4_t maxv = vld1q_f32(base + offset);
-        uint32x4_t idxv = vaddq_u32(vdupq_n_u32((uint32_t) offset), lanes);
-        i = offset + 4;
-        for (; i + 4 <= limit; i += 4) {
-            float32x4_t values = vld1q_f32(base + i);
-            uint32x4_t indices = vaddq_u32(vdupq_n_u32((uint32_t) i), lanes);
-            uint32x4_t greater = vcgtq_f32(values, maxv);
-            maxv = vbslq_f32(greater, values, maxv);
-            idxv = vbslq_u32(greater, indices, idxv);
-        }
-        float values[4];
-        uint32_t indices[4];
-        vst1q_f32(values, maxv);
-        vst1q_u32(indices, idxv);
-        max_value = values[0];
-        max_index = (int) indices[0];
-        for (int lane = 1; lane < 4; lane++) {
-            if (values[lane] > max_value || (values[lane] == max_value && (int) indices[lane] < max_index)) {
-                max_value = values[lane];
-                max_index = (int) indices[lane];
+    for (; i + 4 <= limit; i += 4) {
+        float32x4_t values = vld1q_f32(base + i);
+        uint32x4_t nan_mask = vmvnq_u32(vceqq_f32(values, values));
+        if (vmaxvq_u32(nan_mask) != 0) {
+            uint32_t lanes[4];
+            vst1q_u32(lanes, nan_mask);
+            for (int lane = 0; lane < 4; lane++) {
+                if (lanes[lane] != 0) {
+                    max_index = i + lane;
+                    max_value = base[max_index];
+                    output[0] = (float) max_index;
+                    output[1] = max_value;
+                    return;
+                }
             }
         }
-    } else {
-        i = offset + 1;
+        float chunk_max = vmaxvq_f32(values);
+        if (chunk_max > max_value) {
+            uint32_t equal_lanes[4];
+            vst1q_u32(equal_lanes, vceqq_f32(values, vdupq_n_f32(chunk_max)));
+            for (int lane = 0; lane < 4; lane++) {
+                if (equal_lanes[lane] != 0) {
+                    max_index = i + lane;
+                    max_value = base[max_index];
+                    break;
+                }
+            }
+        }
     }
 #elif defined(__AVX512F__)
-    if (length >= 16) {
-        const __m512i lanes = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-        __m512 maxv = _mm512_loadu_ps(base + offset);
-        __m512i idxv = _mm512_add_epi32(_mm512_set1_epi32(offset), lanes);
-        i = offset + 16;
-        for (; i + 16 <= limit; i += 16) {
-            __m512 values = _mm512_loadu_ps(base + i);
-            __m512i indices = _mm512_add_epi32(_mm512_set1_epi32(i), lanes);
-            __mmask16 greater = _mm512_cmp_ps_mask(values, maxv, _CMP_GT_OQ);
-            maxv = _mm512_mask_blend_ps(greater, maxv, values);
-            idxv = _mm512_mask_blend_epi32(greater, idxv, indices);
+    for (; i + 16 <= limit; i += 16) {
+        __m512 values = _mm512_loadu_ps(base + i);
+        __mmask16 nan_mask = _mm512_cmp_ps_mask(values, values, _CMP_UNORD_Q);
+        if (nan_mask != 0) {
+            int lane = __builtin_ctz((unsigned int) nan_mask);
+            max_index = i + lane;
+            max_value = base[max_index];
+            output[0] = (float) max_index;
+            output[1] = max_value;
+            return;
         }
-        float values[16];
-        int indices[16];
-        _mm512_storeu_ps(values, maxv);
-        _mm512_storeu_si512((__m512i *) indices, idxv);
-        max_value = values[0];
-        max_index = indices[0];
-        for (int lane = 1; lane < 16; lane++) {
-            if (values[lane] > max_value || (values[lane] == max_value && indices[lane] < max_index)) {
-                max_value = values[lane];
-                max_index = indices[lane];
-            }
+        float chunk_max = _mm512_reduce_max_ps(values);
+        if (chunk_max > max_value) {
+            __mmask16 equal_mask = _mm512_cmp_ps_mask(values, _mm512_set1_ps(chunk_max), _CMP_EQ_OQ);
+            int lane = __builtin_ctz((unsigned int) equal_mask);
+            max_index = i + lane;
+            max_value = base[max_index];
         }
-    } else {
-        i = offset + 1;
     }
 #else
-    if (length >= 8) {
-        const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-        __m256 maxv = _mm256_loadu_ps(base + offset);
-        __m256i idxv = _mm256_add_epi32(_mm256_set1_epi32(offset), lanes);
-        i = offset + 8;
-        for (; i + 8 <= limit; i += 8) {
-            __m256 values = _mm256_loadu_ps(base + i);
-            __m256i indices = _mm256_add_epi32(_mm256_set1_epi32(i), lanes);
-            __m256 greater = _mm256_cmp_ps(values, maxv, _CMP_GT_OQ);
-            maxv = _mm256_blendv_ps(maxv, values, greater);
-            idxv = _mm256_blendv_epi8(idxv, indices, _mm256_castps_si256(greater));
+    for (; i + 8 <= limit; i += 8) {
+        __m256 values = _mm256_loadu_ps(base + i);
+        __m256 nan_mask = _mm256_cmp_ps(values, values, _CMP_UNORD_Q);
+        int nan_lanes = _mm256_movemask_ps(nan_mask);
+        if (nan_lanes != 0) {
+            int lane = __builtin_ctz((unsigned int) nan_lanes);
+            max_index = i + lane;
+            max_value = base[max_index];
+            output[0] = (float) max_index;
+            output[1] = max_value;
+            return;
         }
-        float values[8];
-        int indices[8];
-        _mm256_storeu_ps(values, maxv);
-        _mm256_storeu_si256((__m256i *) indices, idxv);
-        max_value = values[0];
-        max_index = indices[0];
+        __m256 max_vector = _mm256_max_ps(values, values);
+        float lanes[8];
+        _mm256_storeu_ps(lanes, max_vector);
+        float chunk_max = lanes[0];
         for (int lane = 1; lane < 8; lane++) {
-            if (values[lane] > max_value || (values[lane] == max_value && indices[lane] < max_index)) {
-                max_value = values[lane];
-                max_index = indices[lane];
-            }
+            if (lanes[lane] > chunk_max) chunk_max = lanes[lane];
         }
-    } else {
-        i = offset + 1;
+        if (chunk_max > max_value) {
+            __m256 equal_mask = _mm256_cmp_ps(values, _mm256_set1_ps(chunk_max), _CMP_EQ_OQ);
+            int equal_lanes = _mm256_movemask_ps(equal_mask);
+            int lane = __builtin_ctz((unsigned int) equal_lanes);
+            max_index = i + lane;
+            max_value = base[max_index];
+        }
     }
 #endif
     for (; i < limit; i++) {
         float value = base[i];
-        if (value > max_value) {
+        if (isnan(value)) {
+            max_index = i;
+            max_value = value;
+            break;
+        }
+        if (!isnan(max_value) && value > max_value) {
             max_value = value;
             max_index = i;
         }

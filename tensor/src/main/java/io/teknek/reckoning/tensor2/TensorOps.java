@@ -23,9 +23,24 @@ public interface TensorOps {
            return Either.Left(OpSupport.Unsupported);
       }
 
-     default Either<OpSupport, Void> max(TensorRef input, int row, int offset, int length, TensorRef output) {
-          return Either.Left(OpSupport.Unsupported);
-     }
+      default Either<OpSupport, Void> max(TensorRef input, int row, int offset, int length, TensorRef output) {
+           return Either.Left(OpSupport.Unsupported);
+      }
+
+      /** Writes max(dim, keepdim) values and zero-based first-maximum indices to the operation outputs. */
+      default Either<OpSupport, Void> maxReduction(MaxReduction operation) {
+           return Either.Left(OpSupport.Unsupported);
+      }
+
+      /** Out-of-place broadcast subtraction for a last-axis row value. */
+      default Either<OpSupport, Void> subtract(Subtract operation) {
+           return Either.Left(OpSupport.Unsupported);
+      }
+
+      /** F32-computation softmax over the final tensor dimension. */
+      default Either<OpSupport, Void> softmax(Softmax operation) {
+           return Either.Left(OpSupport.Unsupported);
+      }
 
      default Either<OpSupport, Void> argMax(TensorRef input, TensorRef output, int offset, int length) {
           return Either.Left(OpSupport.Unsupported);

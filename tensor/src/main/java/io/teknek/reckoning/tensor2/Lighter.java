@@ -762,6 +762,78 @@ public class Lighter {
         throw new IllegalStateException("No tensor operations support max");
     }
 
+    /** Executes {@code input.max(dim, keepdim)} and returns values and argmax indices. */
+    public MaxReductionResult max(MaxReduction operation) {
+        java.util.Objects.requireNonNull(operation, "operation");
+        operation.validateSource();
+        TensorRef source = operation.source();
+        TensorShape shape = TensorShape.of(operation.outputShape());
+        TensorRef values = allocate(source.dType(), shape, source.device());
+        TensorRef indices = null;
+        try {
+            // Tensor2 does not yet store I64; the index values are exact for Spark's bounded sequence lengths.
+            indices = allocate(DType.F32, shape, source.device());
+            operation.outputs(values, indices);
+            operation.validate();
+            for (TensorOps ops : tensorOperations.values()) {
+                if (ops.maxReduction(operation).isRight()) {
+                    return new MaxReductionResult(values, indices);
+                }
+            }
+            throw new IllegalStateException("No tensor operations support max reduction");
+        } catch (RuntimeException | Error error) {
+            values.close();
+            if (indices != null) indices.close();
+            throw error;
+        }
+    }
+
+    public MaxReductionResult max(TensorRef input, int dimension, boolean keepDim) {
+        return max(new MaxReduction(input).dim(dimension).keepDim(keepDim));
+    }
+
+    /** Returns a new tensor for broadcast subtraction; neither operand is modified. */
+    public TensorRef subtract(Subtract operation) {
+        java.util.Objects.requireNonNull(operation, "operation");
+        operation.validateInputs();
+        TensorRef left = operation.left();
+        TensorRef output = allocate(left.dType(), left.shape(), left.device());
+        try {
+            operation.output(output);
+            operation.validate();
+            for (TensorOps ops : tensorOperations.values()) {
+                if (ops.subtract(operation).isRight()) return output;
+            }
+            throw new IllegalStateException("No tensor operations support broadcast subtraction");
+        } catch (RuntimeException | Error error) {
+            output.close();
+            throw error;
+        }
+    }
+
+    public TensorRef subtract(TensorRef left, TensorRef right) {
+        return subtract(new Subtract(left, right));
+    }
+
+    /** Executes {@code softmax(input, dim=-1, dtype=F32)} and returns its F32 result. */
+    public TensorRef softmax(Softmax operation) {
+        java.util.Objects.requireNonNull(operation, "operation");
+        operation.validateSource();
+        TensorRef source = operation.source();
+        TensorRef output = allocate(DType.F32, source.shape(), source.device());
+        try {
+            operation.output(output);
+            operation.validate();
+            for (TensorOps ops : tensorOperations.values()) {
+                if (ops.softmax(operation).isRight()) return output;
+            }
+            throw new IllegalStateException("No tensor operations support softmax");
+        } catch (RuntimeException | Error error) {
+            output.close();
+            throw error;
+        }
+    }
+
     public void exp(Exp exp) {
         TensorRef input = exp.getSource();
         TensorRef output = exp.getDestination();

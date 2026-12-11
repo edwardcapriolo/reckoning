@@ -12,6 +12,7 @@
 
 static inline float tensor2_bf16_to_f32(uint16_t value);
 static inline uint16_t tensor2_f32_to_bf16(float value);
+static void tensor2_subtract_scalar_f32(const float *input, float scalar, float *output, int length);
 
 tensor2_status tensor2_exp_f32(const float *input, float *output, int rows, int offset, int length,
         int input_stride, int output_stride) {
@@ -25,6 +26,50 @@ tensor2_status tensor2_exp_f32(const float *input, float *output, int rows, int 
         for (int column = offset; column < offset + length; column++) {
             output_row[column] = expf(input_row[column]);
         }
+    }
+    return TENSOR2_OK;
+}
+
+tensor2_status tensor2_max_last_dim_f32(const float *input, float *values, float *indices,
+        int rows, int columns) {
+    if (input == NULL || values == NULL || indices == NULL || rows < 0 || columns <= 0) {
+        return TENSOR2_UNSUPPORTED;
+    }
+    float result[2];
+    for (int row = 0; row < rows; row++) {
+        argmax_f32(input, result, row, 0, columns, columns);
+        indices[row] = result[0];
+        values[row] = result[1];
+    }
+    return TENSOR2_OK;
+}
+
+tensor2_status tensor2_subtract_row_max_f32(const float *scores, const float *row_maximum,
+        float *output, int rows, int columns) {
+    if (scores == NULL || row_maximum == NULL || output == NULL || rows < 0 || columns <= 0) {
+        return TENSOR2_UNSUPPORTED;
+    }
+    for (int row = 0; row < rows; row++) {
+        tensor2_subtract_scalar_f32(scores + row * columns, row_maximum[row],
+                output + row * columns, columns);
+    }
+    return TENSOR2_OK;
+}
+
+tensor2_status tensor2_softmax_last_dim_f32(const float *input, float *output, int rows, int columns) {
+    if (input == NULL || output == NULL || rows < 0 || columns <= 0) {
+        return TENSOR2_UNSUPPORTED;
+    }
+    float max_result[2];
+    for (int row = 0; row < rows; row++) {
+        argmax_f32(input, max_result, row, 0, columns, columns);
+        const float *input_row = input + row * columns;
+        float *output_row = output + row * columns;
+        tensor2_subtract_scalar_f32(input_row, max_result[1], output_row, columns);
+        exp_f32(output_row, output_row, 1, 0, columns, columns, columns);
+        float sum = sum_f32(output_row, 0, 0, columns, columns);
+        tensor2_status status = tensor2_scale_f32(output_row, 1.0f / sum, 1, 0, columns, columns);
+        if (status != TENSOR2_OK) return status;
     }
     return TENSOR2_OK;
 }
@@ -50,6 +95,30 @@ float tensor2_sum_f32(const float *input, int row, int offset, int length, int i
 #else
 #include <immintrin.h>
 #endif
+
+static void tensor2_subtract_scalar_f32(const float *input, float scalar, float *output, int length) {
+    int column = 0;
+#if defined(TENSOR2_ARM_NEON)
+    const float32x4_t arm_scalar = vdupq_n_f32(scalar);
+    for (; column + 4 <= length; column += 4) {
+        float32x4_t values = vld1q_f32(input + column);
+        vst1q_f32(output + column, vsubq_f32(values, arm_scalar));
+    }
+#elif defined(__AVX512F__)
+    __m512 vector_scalar = _mm512_set1_ps(scalar);
+    for (; column + 16 <= length; column += 16) {
+        __m512 values = _mm512_loadu_ps(input + column);
+        _mm512_storeu_ps(output + column, _mm512_sub_ps(values, vector_scalar));
+    }
+#elif defined(__AVX2__)
+    __m256 vector_scalar = _mm256_set1_ps(scalar);
+    for (; column + 8 <= length; column += 8) {
+        __m256 values = _mm256_loadu_ps(input + column);
+        _mm256_storeu_ps(output + column, _mm256_sub_ps(values, vector_scalar));
+    }
+#endif
+    for (; column < length; column++) output[column] = input[column] - scalar;
+}
 
 #if defined(TENSOR2_ARM_NEON)
 static inline float tensor2_hsum4(float32x4_t v) {

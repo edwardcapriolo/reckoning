@@ -21,6 +21,7 @@ import java.util.concurrent.ForkJoinTask;
 import net.jafama.FastMath;
 
 class PanamaOps implements TensorOps, CompositeOpsProvider {
+    private static final int MAX_REDUCTION_TASK_ELEMENTS = 32 * 1024;
     private final ForkJoinPool providerPool;
 
     PanamaOps() {
@@ -144,11 +145,14 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     }
 
     private void storeBf16Vector(TensorRef target, int row, int column, FloatVector values) {
+        storeBf16Vector(target, memoryOffset(target, row, column), values);
+    }
+
+    private void storeBf16Vector(TensorRef target, long address, FloatVector values) {
         ShortVector encoded = (ShortVector) roundFloatBitsToBf16(values.reinterpretAsInts())
                 .lanewise(VectorOperators.LSHR, 16)
                 .convertShape(VectorOperators.I2S, BF16_SPECIES, 0);
-        encoded.intoMemorySegment(target.memorySegment(), memoryOffset(target, row, column),
-                ByteOrder.LITTLE_ENDIAN);
+        encoded.intoMemorySegment(target.memorySegment(), address, ByteOrder.LITTLE_ENDIAN);
     }
 
     @Override
@@ -351,6 +355,255 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         }
         output.set(result, 0, 0);
         return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> maxReduction(MaxReduction operation) {
+        TensorRef input = operation.source();
+        TensorRef values = operation.values();
+        TensorRef indices = operation.indices();
+        operation.validate();
+        if (!supportsCpuContiguousReduction(input) || !supportsCpuContiguousReduction(values)
+                || !supportsCpuContiguousReduction(indices)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        parallelReductionRows(rows, columns,
+                row -> maxReductionRow(input, values, indices, row, columns));
+        return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> subtract(Subtract operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        if (!supportsCpuContiguousReduction(left) || !supportsCpuContiguousReduction(right)
+                || !supportsCpuContiguousReduction(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = left.shape().last();
+        int rows = Math.toIntExact(left.size() / columns);
+        parallelReductionRows(rows, columns, row -> subtractRowMaximum(left, right, output, row, columns));
+        return Either.Right(null);
+    }
+
+    @Override
+    public Either<OpSupport, Void> softmax(Softmax operation) {
+        operation.validate();
+        TensorRef input = operation.source();
+        TensorRef output = operation.output();
+        if (!supportsCpuContiguousReduction(input) || !supportsCpuContiguousReduction(output)
+                || output.dType() != DType.F32) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        parallelReductionRows(rows, columns, row -> softmaxRowF32(input, output, row, columns));
+        return Either.Right(null);
+    }
+
+    private void parallelReductionRows(int rows, int columns, java.util.function.IntConsumer action) {
+        int rowsPerTask = Math.max(1, MAX_REDUCTION_TASK_ELEMENTS / columns);
+        if (rows <= rowsPerTask || providerPool.getParallelism() <= 1) {
+            for (int row = 0; row < rows; row++) action.accept(row);
+            return;
+        }
+        int taskCount = (rows + rowsPerTask - 1) / rowsPerTask;
+        ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[taskCount];
+        for (int task = 0; task < taskCount; task++) {
+            int startRow = task * rowsPerTask;
+            int endRow = Math.min(rows, startRow + rowsPerTask);
+            tasks[task] = providerPool.submit(() -> {
+                for (int row = startRow; row < endRow; row++) action.accept(row);
+            });
+        }
+        for (ForkJoinTask<?> task : tasks) task.join();
+    }
+
+    private static boolean supportsCpuContiguousReduction(TensorRef tensor) {
+        return "cpu".equals(tensor.device()) && !tensor.shape().isSparse() && tensor.isContiguous()
+                && (tensor.dType() == DType.F32 || tensor.dType() == DType.BF16 || tensor.dType() == DType.F16);
+    }
+
+    private void maxReductionRow(TensorRef input, TensorRef valuesOutput, TensorRef indicesOutput,
+            int row, int columns) {
+        DType dtype = input.dType();
+        VectorSpecies<Float> species = dtype == DType.F32 ? F32_SPECIES : F32_BF16_SPECIES;
+        long inputAddress = input.memorySegmentOffset(row * columns);
+        FloatVector negativeInfinity = FloatVector.broadcast(species, Float.NEGATIVE_INFINITY);
+        float maximum = Float.NEGATIVE_INFINITY;
+        int maximumIndex = 0;
+        int firstNan = -1;
+        int upper = species.loopBound(columns);
+        for (int column = 0; column < upper; column += species.length()) {
+            long address = inputAddress + (long) column * dtype.size();
+            FloatVector values = reductionVector(input, dtype, species, address);
+            VectorMask<Float> nanMask = values.test(VectorOperators.IS_NAN);
+            if (firstNan < 0 && nanMask.anyTrue()) firstNan = column + nanMask.firstTrue();
+            FloatVector finiteValues = values.blend(negativeInfinity, nanMask);
+            float chunkMaximum = finiteValues.reduceLanes(VectorOperators.MAX);
+            if (chunkMaximum > maximum) {
+                int localMaximumIndex = values.eq(chunkMaximum).firstTrue();
+                maximumIndex = column + localMaximumIndex;
+                maximum = input.get(TensorLayouts.coordinates(input.shape(), row * columns + maximumIndex));
+            }
+        }
+
+        for (int column = upper; column < columns; column++) {
+            int[] coordinates = TensorLayouts.coordinates(input.shape(), row * columns + column);
+            float value = input.get(coordinates);
+            if (Float.isNaN(value)) {
+                if (firstNan < 0) firstNan = column;
+            } else if (value > maximum) {
+                maximum = value;
+                maximumIndex = column;
+            }
+        }
+
+        if (firstNan >= 0) {
+            maximum = input.get(TensorLayouts.coordinates(input.shape(), row * columns + firstNan));
+            maximumIndex = firstNan;
+        }
+        int[] outputCoordinates = TensorLayouts.coordinates(valuesOutput.shape(), row);
+        valuesOutput.set(maximum, outputCoordinates);
+        indicesOutput.set(maximumIndex, TensorLayouts.coordinates(indicesOutput.shape(), row));
+    }
+
+    private void subtractRowMaximum(TensorRef left, TensorRef right, TensorRef output, int row, int columns) {
+        DType dtype = left.dType();
+        VectorSpecies<Float> species = dtype == DType.F32 ? F32_SPECIES : F32_BF16_SPECIES;
+        int[] rightCoordinates = TensorLayouts.coordinates(right.shape(), row);
+        float rowMaximum = right.get(rightCoordinates);
+        FloatVector maximum = FloatVector.broadcast(species, rowMaximum);
+        long leftAddress = left.memorySegmentOffset(row * columns);
+        long outputAddress = output.memorySegmentOffset(row * columns);
+        int upper = species.loopBound(columns);
+        for (int column = 0; column < upper; column += species.length()) {
+            long sourceAddress = leftAddress + (long) column * dtype.size();
+            long targetAddress = outputAddress + (long) column * dtype.size();
+            FloatVector result = reductionVector(left, dtype, species, sourceAddress).sub(maximum);
+            storeReductionVector(output, dtype, targetAddress, result);
+        }
+        int[] leftCoordinates = TensorLayouts.coordinates(left.shape(), row * columns);
+        int[] outputCoordinates = TensorLayouts.coordinates(output.shape(), row * columns);
+        for (int column = upper; column < columns; column++) {
+            leftCoordinates[leftCoordinates.length - 1] = column;
+            outputCoordinates[outputCoordinates.length - 1] = column;
+            output.set(left.get(leftCoordinates) - rowMaximum, outputCoordinates);
+        }
+    }
+
+    private void softmaxRowF32(TensorRef input, TensorRef output, int row, int columns) {
+        DType inputType = input.dType();
+        VectorSpecies<Float> species = inputType == DType.F32 ? F32_SPECIES : F32_BF16_SPECIES;
+        long inputAddress = input.memorySegmentOffset(row * columns);
+        long outputAddress = output.memorySegmentOffset(row * columns);
+        FloatVector negativeInfinity = FloatVector.broadcast(species, Float.NEGATIVE_INFINITY);
+        FloatVector maxVector = negativeInfinity;
+        int upper = species.loopBound(columns);
+        boolean hasNaN = false;
+        for (int column = 0; column < upper; column += species.length()) {
+            long address = inputAddress + (long) column * inputType.size();
+            FloatVector values = reductionVector(input, inputType, species, address);
+            VectorMask<Float> nanMask = values.test(VectorOperators.IS_NAN);
+            hasNaN |= nanMask.anyTrue();
+            maxVector = maxVector.max(values.blend(negativeInfinity, nanMask));
+        }
+        float maximum = maxVector.reduceLanes(VectorOperators.MAX);
+        int[] inputCoordinates = TensorLayouts.coordinates(input.shape(), row * columns);
+        for (int column = upper; column < columns; column++) {
+            inputCoordinates[inputCoordinates.length - 1] = column;
+            float value = input.get(inputCoordinates);
+            if (Float.isNaN(value)) {
+                hasNaN = true;
+            } else if (value > maximum) {
+                maximum = value;
+            }
+        }
+        if (hasNaN) {
+            fillNaNRow(output, row, columns, species, outputAddress);
+            return;
+        }
+
+        FloatVector sumVector = FloatVector.zero(species);
+        int column = 0;
+        for (; column < upper; column += species.length()) {
+            long inputColumnAddress = inputAddress + (long) column * inputType.size();
+            long outputColumnAddress = outputAddress + (long) column * Float.BYTES;
+            FloatVector shifted = reductionVector(input, inputType, species, inputColumnAddress)
+                    .sub(FloatVector.broadcast(species, maximum));
+            FloatVector exponential = shifted.lanewise(VectorOperators.EXP);
+            exponential.intoMemorySegment(output.memorySegment(), outputColumnAddress, ByteOrder.LITTLE_ENDIAN);
+            sumVector = sumVector.add(exponential);
+        }
+        float sum = sumVector.reduceLanes(VectorOperators.ADD);
+        for (; column < columns; column++) {
+            int[] coordinates = TensorLayouts.coordinates(input.shape(), row * columns + column);
+            float exponential = (float) FastMath.exp(input.get(coordinates) - maximum);
+            output.set(exponential, coordinates);
+            sum += exponential;
+        }
+
+        FloatVector divisor = FloatVector.broadcast(species, sum);
+        for (column = 0; column < upper; column += species.length()) {
+            long address = outputAddress + (long) column * Float.BYTES;
+            FloatVector.fromMemorySegment(species, output.memorySegment(), address, ByteOrder.LITTLE_ENDIAN)
+                    .div(divisor)
+                    .intoMemorySegment(output.memorySegment(), address, ByteOrder.LITTLE_ENDIAN);
+        }
+        for (; column < columns; column++) {
+            float value = output.get(TensorLayouts.coordinates(output.shape(), row * columns + column));
+            output.set(value / sum, TensorLayouts.coordinates(output.shape(), row * columns + column));
+        }
+    }
+
+    private static void fillNaNRow(TensorRef output, int row, int columns, VectorSpecies<Float> species,
+            long outputAddress) {
+        FloatVector nan = FloatVector.broadcast(species, Float.NaN);
+        int upper = species.loopBound(columns);
+        for (int column = 0; column < upper; column += species.length()) {
+            nan.intoMemorySegment(output.memorySegment(), outputAddress + (long) column * Float.BYTES,
+                    ByteOrder.LITTLE_ENDIAN);
+        }
+        for (int column = upper; column < columns; column++) {
+            output.set(Float.NaN, TensorLayouts.coordinates(output.shape(), row * columns + column));
+        }
+    }
+
+    private void storeReductionVector(TensorRef output, DType dtype, long address, FloatVector values) {
+        if (dtype == DType.F32) {
+            values.intoMemorySegment(output.memorySegment(), address, ByteOrder.LITTLE_ENDIAN);
+        } else if (dtype == DType.BF16) {
+            storeBf16Vector(output, address, values);
+        } else {
+            floatBitsToF16(values.reinterpretAsInts())
+                    .intoMemorySegment(output.memorySegment(), address, ByteOrder.LITTLE_ENDIAN);
+        }
+    }
+
+    private FloatVector reductionVector(TensorRef input, DType dtype, VectorSpecies<Float> species,
+            long address) {
+        if (dtype == DType.F32) {
+            return FloatVector.fromMemorySegment(species, input.memorySegment(), address, ByteOrder.LITTLE_ENDIAN);
+        }
+        if (dtype == DType.BF16) {
+            return bf16Vector(input, address);
+        }
+        ShortVector half = ShortVector.fromMemorySegment(BF16_SPECIES, input.memorySegment(), address,
+                ByteOrder.LITTLE_ENDIAN);
+        return f16ToFloatBits(half).reinterpretAsFloats();
+    }
+
+    private static FloatVector bf16Vector(TensorRef tensor, long address) {
+        return ShortVector.fromMemorySegment(BF16_SPECIES, tensor.memorySegment(), address, ByteOrder.LITTLE_ENDIAN)
+                .convertShape(VectorOperators.S2I, IntVector.SPECIES_256, 0)
+                .lanewise(VectorOperators.AND, IntVector.broadcast(IntVector.SPECIES_256, 0xffff))
+                .lanewise(VectorOperators.LSHL, BF16_BYTE_SHIFT_256)
+                .reinterpretAsFloats();
     }
 
     @Override
@@ -805,7 +1058,8 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     private ShortVector floatBitsToF16(IntVector bits) {
         IntVector sign = bits.lanewise(VectorOperators.LSHR, 16).lanewise(VectorOperators.AND, 0x8000);
         IntVector absolute = bits.lanewise(VectorOperators.AND, 0x7fffffff);
-        IntVector normal = bits.sub(0x38000000).add(0x00001000)
+        IntVector normal = bits.sub(0x38000000).add(0x00000fff)
+                .add(bits.lanewise(VectorOperators.LSHR, 13).lanewise(VectorOperators.AND, 1))
                 .lanewise(VectorOperators.LSHR, 13).lanewise(VectorOperators.AND, 0x7fff);
         VectorMask<Integer> overflow = absolute.compare(VectorOperators.GE, 0x47800000);
         VectorMask<Integer> nan = absolute.compare(VectorOperators.GT, 0x7f800000);
@@ -814,8 +1068,12 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         IntVector subnormalMantissa = absolute.lanewise(VectorOperators.AND, 0x7fffff).or(0x800000);
         IntVector shift = IntVector.broadcast(F16_INT_SPECIES, 126)
                 .sub(absolute.lanewise(VectorOperators.LSHR, 23));
-        IntVector subnormalValue = subnormalMantissa.add(IntVector.broadcast(F16_INT_SPECIES, 1)
-                        .lanewise(VectorOperators.LSHL, shift.sub(1)))
+        IntVector subnormalHalfway = IntVector.broadcast(F16_INT_SPECIES, 1)
+                .lanewise(VectorOperators.LSHL, shift.sub(1));
+        IntVector subnormalRounding = subnormalHalfway.sub(1)
+                .add(subnormalMantissa.lanewise(VectorOperators.LSHR, shift)
+                        .lanewise(VectorOperators.AND, 1));
+        IntVector subnormalValue = subnormalMantissa.add(subnormalRounding)
                 .lanewise(VectorOperators.LSHR, shift);
         IntVector infinity = IntVector.broadcast(F16_INT_SPECIES, 0x7c00);
         IntVector nanValue = infinity.or(absolute.lanewise(VectorOperators.LSHR, 13)

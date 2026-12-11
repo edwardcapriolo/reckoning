@@ -74,6 +74,73 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
         return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
     }
 
+    @Override
+    public Either<OpSupport, Void> maxReduction(MaxReduction operation) {
+        operation.validate();
+        TensorRef input = operation.source();
+        TensorRef values = operation.values();
+        TensorRef indices = operation.indices();
+        if (!loaded || !"cpu".equals(input.device()) || !input.isContiguous()
+                || !values.isContiguous() || !indices.isContiguous()
+                || input.shape().isSparse() || input.dType() != DType.F32
+                || operation.normalizedDimension() != input.dims() - 1) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        try {
+            int status = Tensor2Native.tensor2_max_last_dim_f32(baseSegment(input), baseSegment(values),
+                    baseSegment(indices), rows, columns);
+            return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+        } catch (LinkageError | RuntimeException e) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+    }
+
+    @Override
+    public Either<OpSupport, Void> subtract(Subtract operation) {
+        operation.validate();
+        TensorRef scores = operation.left();
+        TensorRef rowMaximum = operation.right();
+        TensorRef output = operation.output();
+        if (!loaded || !"cpu".equals(scores.device()) || !scores.isContiguous()
+                || !rowMaximum.isContiguous() || !output.isContiguous()
+                || scores.dType() != DType.F32 || rowMaximum.dType() != DType.F32
+                || output.dType() != DType.F32) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = scores.shape().last();
+        int rows = Math.toIntExact(scores.size() / columns);
+        try {
+            int status = Tensor2Native.tensor2_subtract_row_max_f32(baseSegment(scores), baseSegment(rowMaximum),
+                    baseSegment(output), rows, columns);
+            return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+        } catch (LinkageError | RuntimeException e) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+    }
+
+    @Override
+    public Either<OpSupport, Void> softmax(Softmax operation) {
+        operation.validate();
+        TensorRef input = operation.source();
+        TensorRef output = operation.output();
+        if (!loaded || !"cpu".equals(input.device()) || !input.isContiguous() || !output.isContiguous()
+                || input.dType() != DType.F32 || output.dType() != DType.F32) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int columns = input.shape().last();
+        int rows = Math.toIntExact(input.size() / columns);
+        try {
+            int status = Tensor2Native.tensor2_softmax_last_dim_f32(baseSegment(input), baseSegment(output),
+                    rows, columns);
+            return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+        } catch (LinkageError | RuntimeException e) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+    }
+
 
     public static boolean isAvailable() {
         return loaded;

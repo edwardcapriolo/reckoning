@@ -50,9 +50,11 @@ class PackedBlockAttention2OracleTest {
         int totalRows = prefixRows + queryRows;
         int kvWidth = kvHeads * headSize;
         try (TensorRef query = lighter.allocate(DType.F32, TensorShape.of(queryRows, heads * headSize));
-             TensorRef keys = lighter.allocate(DType.F32, TensorShape.of(totalRows, kvWidth));
-             TensorRef values = lighter.allocate(DType.F32, TensorShape.of(totalRows, kvWidth));
-             TensorRef output = lighter.allocate(DType.F32, TensorShape.of(queryRows, heads * headSize))) {
+         TensorRef keys = lighter.allocate(DType.F32, TensorShape.of(totalRows, kvWidth));
+         TensorRef values = lighter.allocate(DType.F32, TensorShape.of(totalRows, kvWidth));
+             TensorRef output = lighter.allocate(DType.F32, TensorShape.of(queryRows, heads * headSize));
+             TensorRef sourceOrderedOutput = lighter.allocate(DType.F32,
+                     TensorShape.of(queryRows, heads * headSize))) {
             fill(query, (row, column) -> 0.13f + row * 0.41f - column * 0.07f);
             fill(keys, (row, column) -> -0.21f + row * 0.19f + column * 0.11f);
             fill(values, (row, column) -> 0.31f - row * 0.23f + column * 0.17f);
@@ -93,7 +95,10 @@ class PackedBlockAttention2OracleTest {
             PackedBlockAttention2 attention = new PackedBlockAttention2(model, metrics);
             attention.forward(output, query, keys, values, prefixRows, queryRows, heads, kvHeads, headSize,
                     scale, softcap, true, 3);
-
+            PackedBlockAttention2 sourceOrderedAttention = new PackedBlockAttention2(model, metrics, -1,
+                    PackedBlockAttention2.SoftmaxMode.PYTORCH_EAGER);
+            sourceOrderedAttention.forward(sourceOrderedOutput, query, keys, values, prefixRows, queryRows,
+                    heads, kvHeads, headSize, scale, softcap, true, 3);
             for (int row = 0; row < queryRows; row++) {
                 int visibleEnd = prefixRows + row + 1;
                 int windowStart = Math.max(0, visibleEnd - 3);
@@ -103,7 +108,9 @@ class PackedBlockAttention2OracleTest {
                         float expected = oracle(query, keys, values, row, head, kvHead, component,
                                 headSize, visibleEnd, windowStart, scale, softcap);
                         assertEquals(expected, output.get(row, head * headSize + component), 2.0e-4,
-                                "row=" + row + ", head=" + head + ", component=" + component);
+                                "fused row=" + row + ", head=" + head + ", component=" + component);
+                        assertEquals(expected, sourceOrderedOutput.get(row, head * headSize + component), 2.0e-4,
+                                "source-ordered row=" + row + ", head=" + head + ", component=" + component);
                     }
                 }
             }

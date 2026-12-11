@@ -50,7 +50,8 @@ public final class Spark2_5Attention implements SelfAttention2 {
         this.outputProjection = Objects.requireNonNull(outputProjection, "outputProjection");
         this.rope = Objects.requireNonNull(rope, "rope");
         this.lighter = Objects.requireNonNull(lighter, "lighter");
-        this.attentionKernel = new PackedBlockAttention2(model, model.getMetricRegistry(), layerIndex);
+        this.attentionKernel = new PackedBlockAttention2(model, model.getMetricRegistry(), layerIndex,
+                PackedBlockAttention2.SoftmaxMode.PYTORCH_EAGER);
         this.compositeOps = new CompositeOps(lighter);
     }
 

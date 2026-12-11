@@ -8,28 +8,45 @@ import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.tensor.kv.KvReadView;
 import io.teknek.reckoning.tensor2.BatchDotProduct;
+import io.teknek.reckoning.tensor2.MaxReduction;
+import io.teknek.reckoning.tensor2.MaxReductionResult;
+import io.teknek.reckoning.tensor2.RowView;
+import io.teknek.reckoning.tensor2.Scale;
 import io.teknek.reckoning.tensor2.ScaledSoftMax;
+import io.teknek.reckoning.tensor2.Softmax;
 import io.teknek.reckoning.tensor2.TensorRef;
 
 import java.util.Optional;
 
 /** TensorRef port of {@code PackedBlockAttention}; keep control flow mechanically aligned. */
 public final class PackedBlockAttention2 {
+    public enum SoftmaxMode {
+        SCALED_FUSED,
+        PYTORCH_EAGER
+    }
+
     private static final long MAX_CONCURRENT_SCORE_BYTES = 16L * 1024L * 1024L;
     private static final int MAX_SCORE_ELEMENTS_PER_HEAD_TASK = 128 * 1024;
 
     private final AbstractModel model;
     private final MetricRegistry metricRegistry;
     private final int layerIndex;
+    private final SoftmaxMode softmaxMode;
 
     public PackedBlockAttention2(AbstractModel model, MetricRegistry metricRegistry) {
-        this(model, metricRegistry, -1);
+        this(model, metricRegistry, -1, SoftmaxMode.SCALED_FUSED);
     }
 
     public PackedBlockAttention2(AbstractModel model, MetricRegistry metricRegistry, int layerIndex) {
+        this(model, metricRegistry, layerIndex, SoftmaxMode.SCALED_FUSED);
+    }
+
+    public PackedBlockAttention2(AbstractModel model, MetricRegistry metricRegistry, int layerIndex,
+            SoftmaxMode softmaxMode) {
         this.model = java.util.Objects.requireNonNull(model, "model");
         this.metricRegistry = java.util.Objects.requireNonNull(metricRegistry, "metricRegistry");
         this.layerIndex = layerIndex;
+        this.softmaxMode = java.util.Objects.requireNonNull(softmaxMode, "softmaxMode");
     }
 
     public void forward(TensorRef output, TensorRef query, TensorRef keys, TensorRef values,
@@ -89,35 +106,53 @@ public final class PackedBlockAttention2 {
                                      if (prefixRows + row == totalVisibleRows - 1) {
                                          emitAttentionDebug("attention_scores", head, prefixRows + row, scoreRow);
                                      }
-                                     TensorRef scoreInput = quantizeScoresForSoftmax(scoreRow, query, keys);
-                                     TensorRef softmaxScores = scoreInput == null ? scoreRow : scoreInput;
-                                     try {
-                                          try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
-                                                  "packedblockattention2.softmax").time()) {
-                                          model.getCompositeOps().scaledSoftMax(new ScaledSoftMax(scale)
-                                                  .target(softmaxScores)
-                                                  .offsetAndLength(windowStart, visibleRows)
-                                                   .softcap(softcap));
-                                          }
-                                         if (prefixRows + row == totalVisibleRows - 1) {
-                                             emitAttentionDebug("attention_probabilities", head, prefixRows + row,
-                                                     softmaxScores);
-                                         }
-                                         TensorRef attentionWeights = null;
-                                         try {
-                                             attentionWeights = quantizeAttentionWeights(softmaxScores, query, values);
-                                             TensorRef weights = attentionWeights == null ? softmaxScores : attentionWeights;
-                                              try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                     if (softmaxMode == SoftmaxMode.PYTORCH_EAGER) {
+                                         try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                                      "packedblockattention2.softmax").time();
+                                              TensorRef probabilities = sourceOrderedSoftmax(scoreRow, query, scale,
+                                                      softcap, windowStart, visibleRows)) {
+                                             if (prefixRows + row == totalVisibleRows - 1) {
+                                                 emitAttentionDebug("attention_probabilities", head,
+                                                         prefixRows + row, probabilities);
+                                             }
+                                              try (Timer.Context valueTimer = InferenceProfiler.timer(metricRegistry,
                                                       "packedblockattention2.value_saxpy").time()) {
-                                                  model.getLighter().saxpy(weights, values, outputRow, kvOffset, queryOffset,
-                                                            headSize, windowStart, windowStart, visibleRows);
-                                              }
-                                         } finally {
-                                             if (attentionWeights != null) attentionWeights.close();
+                                                 model.getLighter().saxpy(probabilities, values, outputRow,
+                                                         kvOffset, queryOffset, headSize, 0, windowStart, visibleRows);
+                                             }
                                          }
-                                      } finally {
-                                          if (scoreInput != null) scoreInput.close();
-                                      }
+                                     } else {
+                                         TensorRef scoreInput = quantizeScoresForSoftmax(scoreRow, query, keys);
+                                         TensorRef softmaxScores = scoreInput == null ? scoreRow : scoreInput;
+                                         try {
+                                             try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                                     "packedblockattention2.softmax").time()) {
+                                                 model.getCompositeOps().scaledSoftMax(new ScaledSoftMax(scale)
+                                                         .target(softmaxScores)
+                                                         .offsetAndLength(windowStart, visibleRows)
+                                                         .softcap(softcap));
+                                             }
+                                             if (prefixRows + row == totalVisibleRows - 1) {
+                                                 emitAttentionDebug("attention_probabilities", head,
+                                                         prefixRows + row, softmaxScores);
+                                             }
+                                             TensorRef attentionWeights = null;
+                                             try {
+                                                 attentionWeights = quantizeAttentionWeights(softmaxScores, query, values);
+                                                 TensorRef weights = attentionWeights == null ? softmaxScores : attentionWeights;
+                                                 try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                                         "packedblockattention2.value_saxpy").time()) {
+                                                     model.getLighter().saxpy(weights, values, outputRow,
+                                                             kvOffset, queryOffset, headSize,
+                                                             windowStart, windowStart, visibleRows);
+                                                 }
+                                             } finally {
+                                                 if (attentionWeights != null) attentionWeights.close();
+                                             }
+                                         } finally {
+                                             if (scoreInput != null) scoreInput.close();
+                                         }
+                                     }
                                 }
                             }
                         }
@@ -167,31 +202,45 @@ public final class PackedBlockAttention2 {
                             scoreCachedRows(scores, queryRow, prefixView, currentKeys, prefixStart, visiblePrefixRows,
                                     currentStart, visibleRows, queryOffset, kvOffset, headSize);
                         }
-                         TensorRef scoreInput = quantizeScoresForSoftmax(scores, query, currentKeys);
-                         TensorRef softmaxScores = scoreInput == null ? scores : scoreInput;
-                         try {
-                              try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
-                                      "packedblockattention2.softmax").time()) {
-                              model.getCompositeOps().scaledSoftMax(new ScaledSoftMax(scale)
-                                     .target(softmaxScores)
-                                     .offsetAndLength(0, visibleRows)
-                                      .softcap(softcap));
-                              }
-                         TensorRef attentionWeights = null;
-                             try {
-                                 attentionWeights = quantizeAttentionWeights(softmaxScores, query, currentValues);
-                                  try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
-                                          "packedblockattention2.value_saxpy").time()) {
-                                      accumulateCachedRows(attentionWeights == null ? softmaxScores : attentionWeights, outputRow,
-                                              prefixView, currentValues, prefixStart, visiblePrefixRows, currentStart,
-                                              visibleRows, kvOffset, queryOffset, headSize);
-                                  }
-                             } finally {
-                                 if (attentionWeights != null) attentionWeights.close();
-                             }
-                         } finally {
-                             if (scoreInput != null) scoreInput.close();
-                         }
+                        if (softmaxMode == SoftmaxMode.PYTORCH_EAGER) {
+                            try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                         "packedblockattention2.softmax").time();
+                                 TensorRef probabilities = sourceOrderedSoftmax(scores, query, scale, softcap,
+                                         0, visibleRows)) {
+                                try (Timer.Context valueTimer = InferenceProfiler.timer(metricRegistry,
+                                        "packedblockattention2.value_saxpy").time()) {
+                                    accumulateCachedRows(probabilities, outputRow, prefixView, currentValues,
+                                            prefixStart, visiblePrefixRows, currentStart,
+                                            visibleRows, kvOffset, queryOffset, headSize);
+                                }
+                            }
+                        } else {
+                            TensorRef scoreInput = quantizeScoresForSoftmax(scores, query, currentKeys);
+                            TensorRef softmaxScores = scoreInput == null ? scores : scoreInput;
+                            try {
+                                try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                        "packedblockattention2.softmax").time()) {
+                                    model.getCompositeOps().scaledSoftMax(new ScaledSoftMax(scale)
+                                            .target(softmaxScores)
+                                            .offsetAndLength(0, visibleRows)
+                                            .softcap(softcap));
+                                }
+                                TensorRef attentionWeights = null;
+                                try {
+                                    attentionWeights = quantizeAttentionWeights(softmaxScores, query, currentValues);
+                                    try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
+                                            "packedblockattention2.value_saxpy").time()) {
+                                        accumulateCachedRows(attentionWeights == null ? softmaxScores : attentionWeights,
+                                                outputRow, prefixView, currentValues, prefixStart, visiblePrefixRows,
+                                                currentStart, visibleRows, kvOffset, queryOffset, headSize);
+                                    }
+                                } finally {
+                                    if (attentionWeights != null) attentionWeights.close();
+                                }
+                            } finally {
+                                if (scoreInput != null) scoreInput.close();
+                            }
+                        }
                     }
                 }
             }
@@ -338,6 +387,26 @@ public final class PackedBlockAttention2 {
     private void emitAttentionDebug(String stage, int head, int position, TensorRef tensor) {
         if (layerIndex >= 0) {
             model.emitLayerDebug(layerIndex, stage + ".head" + head + ".position" + position, tensor);
+        }
+    }
+
+    private TensorRef sourceOrderedSoftmax(TensorRef rawScores, TensorRef query, float scale, Float softcap,
+            int offset, int length) {
+        Preconditions.checkArgument(softcap == null,
+                "PyTorch eager Spark softmax path does not support a softcap");
+        TensorRef lighterScores = model.getLighter().reshape(rawScores, query.dType());
+        try (lighterScores;
+             TensorRef scoreWindow = model.getLighter().view(new RowView().source(lighterScores)
+                     .columnOffset(offset).columnLength(length))) {
+            model.getLighter().scale(new Scale(scale).target(scoreWindow).offsetAndLength(0, length));
+            try (MaxReductionResult maximum = model.getLighter().max(
+                         new MaxReduction(scoreWindow).dim(-1).keepDim(true));
+             TensorRef shiftedScores = model.getLighter().subtract(scoreWindow, maximum.values());
+             TensorRef probabilitiesF32 = model.getLighter().softmax(
+                     new Softmax(shiftedScores).dim(-1).dtype(DType.F32))) {
+                if (query.dType() == DType.F32) return probabilitiesF32;
+                return model.getLighter().reshape(probabilitiesF32, query.dType());
+            }
         }
     }
 
