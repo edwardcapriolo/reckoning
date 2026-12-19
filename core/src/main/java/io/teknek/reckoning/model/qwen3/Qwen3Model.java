@@ -116,7 +116,7 @@ public class Qwen3Model extends LlamaModel {
 
     @Override
     protected Response postProcessResponse(Response response) {
-        ReasoningParser.Parsed parsed = AbstractModel.reasoningParser(getConfig()).parse(
+        ReasoningParser.Parsed parsed = reasoningParser().parse(
                 response.responseTextWithSpecialTokens, response.responseText);
         return response.copyWithText(parsed.content(), response.responseTextWithSpecialTokens, parsed.reasoning());
     }

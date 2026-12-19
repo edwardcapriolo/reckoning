@@ -149,6 +149,7 @@ public class AutoModelForCausaLm {
         private boolean tensorPlanTrace;
         private RopeStorageMode ropeStorageMode = RopeStorageMode.FULL_TABLE;
         private Map<String, Object> generationOptions = Map.of();
+        private Map<String, Object> reasoningConfig = Map.of();
         private final EnumMap<TensorProviderKind, Integer> parallelSplitSizeFixed = new EnumMap<>(TensorProviderKind.class);
         private final EnumMap<TensorProviderKind, Double> parallelSplitSizeMultiplier = new EnumMap<>(TensorProviderKind.class);
         private Optional<Integer> groupedDecodeQkvSplitSize = Optional.empty();
@@ -367,6 +368,11 @@ public class AutoModelForCausaLm {
             return this;
         }
 
+        public Builder withReasoningConfig(Map<String, Object> reasoningConfig) {
+            this.reasoningConfig = reasoningConfig == null ? Map.of() : Map.copyOf(reasoningConfig);
+            return this;
+        }
+
         public Builder withPackedPrefill(boolean packedPrefill) {
             this.packedPrefill = packedPrefill;
             return this;
@@ -443,6 +449,7 @@ public class AutoModelForCausaLm {
             config.gpuDiffusionBlockProjection().ifPresent(this::withGpuDiffusionBlockProjection);
             config.packedBlockAttention().ifPresent(this::withPackedBlockAttention);
             config.generationOptions().ifPresent(this::withGenerationOptions);
+            config.reasoningConfig().ifPresent(this::withReasoningConfig);
             config.packedPrefill().ifPresent(this::withPackedPrefill);
             config.download().ifPresent(this::withDownload);
             config.maxPrefillBatchSize().or(config::maxBatchSize).ifPresent(this::withMaxPrefillBatchSize);
@@ -549,6 +556,7 @@ public class AutoModelForCausaLm {
             copy.tensorPlanTrace = this.tensorPlanTrace;
             copy.ropeStorageMode = this.ropeStorageMode;
             copy.generationOptions = this.generationOptions;
+            copy.reasoningConfig = this.reasoningConfig;
             return copy;
         }
         /** This is a JVM wide property! **/
@@ -627,6 +635,7 @@ public class AutoModelForCausaLm {
             model.setPackedPrefillEnabled(packedPrefill);
             model.setTrackKvReadViewsEnabled(trackKvReadViews);
             model.setGenerationOptions(generationOptions);
+            model.setReasoningConfig(reasoningConfig);
             model.setGroupedDecodeQkvSplitSize(groupedDecodeQkvSplitSize);
             model.setTensorPlanTraceEnabled(tensorPlanTrace);
             model.setRopeStorageMode(ropeStorageMode);
@@ -979,6 +988,10 @@ public class AutoModelForCausaLm {
 
         public Map<String, Object> getGenerationOptions() {
             return generationOptions;
+        }
+
+        public Map<String, Object> getReasoningConfig() {
+            return reasoningConfig;
         }
 
 

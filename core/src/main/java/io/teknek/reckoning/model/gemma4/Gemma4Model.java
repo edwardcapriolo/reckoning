@@ -397,7 +397,7 @@ public class Gemma4Model extends LlamaModel {
 
     @Override
     protected Response postProcessResponse(Response response) {
-        ReasoningParser.Parsed parsed = AbstractModel.reasoningParser(getConfig()).parse(
+        ReasoningParser.Parsed parsed = reasoningParser().parse(
                 response.responseTextWithSpecialTokens,
                 response.responseText
         );

@@ -33,6 +33,10 @@ public class AutoModelConfigTest {
                     "blockLength": 32,
                     "threshold": 0.0
                   },
+                  "reasoningConfig": {
+                    "reasoning_start_str": "<think>",
+                    "reasoning_end_str": "</think>"
+                  },
                   "download": false,
                   "maxPrefillBatchSize": 17,
                   "kvBufferCache": {
@@ -77,6 +81,8 @@ public class AutoModelConfigTest {
         assertEquals("linear_spec", builder.getGenerationOptions().get("mode"));
         assertEquals(32, builder.getGenerationOptions().get("blockLength"));
         assertEquals(0.0, ((Number) builder.getGenerationOptions().get("threshold")).doubleValue());
+        assertEquals("<think>", builder.getReasoningConfig().get("reasoning_start_str"));
+        assertEquals("</think>", builder.getReasoningConfig().get("reasoning_end_str"));
         assertFalse(builder.isDownload());
         assertEquals(17, builder.getMaxPrefillBatchSize());
         assertEquals(0, builder.getSettings().getMaxEntries());

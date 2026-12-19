@@ -42,9 +42,23 @@ logprobs
 top_logprobs
 guided_regex
 guided_json
+thinking_token_budget
+reasoning_end_str_prefix
 ```
 
 These are request-time controls. They do not change model weights or model constructors.
+
+Reasoning boundaries are configured when the model is served, but the reasoning budget and optional transition prefix are
+request-scoped:
+
+```json
+{
+  "thinking_token_budget": 32,
+  "reasoning_end_str_prefix": "This is my final result."
+}
+```
+
+`reasoning_end_str_prefix` is forced token by token immediately before the configured `reasoning_end_str` marker.
 
 ## Chat Templates
 

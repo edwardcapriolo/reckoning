@@ -38,7 +38,13 @@ public class LogitsProcessorFactory {
     /** Builds the same guide state for the TensorRef-native generation boundary. */
     public static Optional<LogitsProcessorRef> createRef(AbstractModel model, GeneratorParameters parameters,
             SketchesSettings settings) {
+        return createRef(model, parameters, settings, false);
+    }
+
+    public static Optional<LogitsProcessorRef> createRef(AbstractModel model, GeneratorParameters parameters,
+            SketchesSettings settings, boolean startsInReasoning) {
         MetricRegistry metrics = model.getMetricRegistry();
+        List<LogitsProcessorRef> processors = new java.util.ArrayList<>();
         int modes = (parameters.guidedChoice.isPresent() ? 1 : 0)
                 + (parameters.guidedRegex.isPresent() ? 1 : 0)
                 + (parameters.guidedJson.isPresent() ? 1 : 0);
@@ -47,17 +53,42 @@ public class LogitsProcessorFactory {
         }
         if (parameters.guidedChoice.isPresent()) {
             Choice choice = new Choice(parameters.guidedChoice.get());
-            return Optional.of(new GuideLogitsProcessorRef(
+            processors.add(new GuideLogitsProcessorRef(
                     new ChoiceGuide(encodeChoices(model, choice), model.getConfig().eosTokens), metrics));
         }
         if (parameters.guidedRegex.isPresent()) {
-            return Optional.of(new GuideLogitsProcessorRef(guideFor(model, parameters.guidedRegex.get(), settings), metrics));
+            processors.add(new GuideLogitsProcessorRef(guideFor(model, parameters.guidedRegex.get(), settings), metrics));
         }
         if (parameters.guidedJson.isPresent()) {
-            return Optional.of(new GuideLogitsProcessorRef(
+            processors.add(new GuideLogitsProcessorRef(
                     guideFor(model, regexForJsonSchema(model, parameters.guidedJson.get()), settings), metrics));
         }
-        return Optional.empty();
+        parameters.thinkingTokenBudget.ifPresent(budget -> processors.add(reasoningBudgetProcessor(
+                model, parameters.reasoningEndStrPrefix.orElse(""), budget, startsInReasoning)));
+        if (processors.isEmpty()) return Optional.empty();
+        return Optional.of(processors.size() == 1 ? processors.getFirst() : new CompositeLogitsProcessorRef(processors));
+    }
+
+    private static LogitsProcessorRef reasoningBudgetProcessor(AbstractModel model, String prefix, int budget,
+            boolean startsInReasoning) {
+        Map<String, Object> config = model.reasoningConfig();
+        String start = reasoningString(config, "reasoning_start_str");
+        String end = reasoningString(config, "reasoning_end_str");
+        return new ReasoningBudgetLogitsProcessorRef(encode(model, start), encode(model, end),
+                encode(model, prefix), budget, startsInReasoning);
+    }
+
+    private static String reasoningString(Map<String, Object> config, String key) {
+        Object value = config.get(key);
+        if (!(value instanceof String string) || string.isBlank()) {
+            throw new IllegalArgumentException("reasoningConfig requires " + key);
+        }
+        return string;
+    }
+
+    private static int[] encode(AbstractModel model, String text) {
+        if (text.isEmpty()) return new int[0];
+        return Arrays.stream(model.encodeForRuntime(text)).mapToInt(Ints::checkedCast).toArray();
     }
 
     private static Map<String, List<Integer>> encodeChoices(AbstractModel model, Choice choice) {

@@ -112,6 +112,31 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         }
         return ReasoningParser.identity();
     }
+
+    /** Returns the configured reasoning parser, falling back to model-family defaults. */
+    public final ReasoningParser reasoningParser() {
+        if (!reasoningConfig.isEmpty()) {
+            Object start = reasoningConfig.get("reasoning_start_str");
+            Object end = reasoningConfig.get("reasoning_end_str");
+            if (!(start instanceof String startString) || startString.isBlank()
+                    || !(end instanceof String endString) || endString.isBlank()) {
+                throw new IllegalArgumentException(
+                        "reasoningConfig requires non-blank reasoning_start_str and reasoning_end_str strings");
+            }
+            return new DelimitedReasoningParser(startString, endString);
+        }
+        return reasoningParser(config);
+    }
+
+    /** Returns whether the rendered prompt leaves generation inside the configured reasoning block. */
+    public final boolean reasoningPromptStartsInReasoning(String prompt) {
+        if (!reasoningConfig.isEmpty()) {
+            Object start = reasoningConfig.get("reasoning_start_str");
+            return start instanceof String startString && !startString.isBlank()
+                    && prompt != null && prompt.stripTrailing().endsWith(startString);
+        }
+        return ReasoningTextSplitter.promptEndsInsideReasoning(prompt);
+    }
     static final Logger logger = LoggerFactory.getLogger(AbstractModel.class);
 
     public static final int DEFAULT_MAX_PREFILL_BATCH_SIZE = 512;
@@ -259,6 +284,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
     private final Queue<TensorRef> modelTensorRefs = new ConcurrentLinkedQueue<>();
     private final Set<TensorRef> registeredModelTensorRefSet = ConcurrentHashMap.newKeySet();
     private Map<String, Object> generationOptions = Map.of();
+    private Map<String, Object> reasoningConfig = Map.of();
     private Optional<Integer> groupedDecodeQkvSplitSize = Optional.empty();
     private final ConcurrentMap<String, AdaptiveSplitState> adaptiveSplitStates = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, AdaptiveAlternateState> adaptiveAlternateStates = new ConcurrentHashMap<>();
@@ -1061,7 +1087,9 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
     }
 
     protected Response postProcessResponse(Response response) {
-        return response;
+        ReasoningParser.Parsed parsed = reasoningParser().parse(
+                response.responseTextWithSpecialTokens, response.responseText);
+        return response.copyWithText(parsed.content(), response.responseTextWithSpecialTokens, parsed.reasoning());
     }
 
     /** Returns true when a model family owns generation semantics that should bypass the generic AR engine. */
@@ -1527,6 +1555,14 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
 
     void setGenerationOptions(Map<String, Object> generationOptions) {
         this.generationOptions = generationOptions == null ? Map.of() : Map.copyOf(generationOptions);
+    }
+
+    public Map<String, Object> reasoningConfig() {
+        return reasoningConfig;
+    }
+
+    void setReasoningConfig(Map<String, Object> reasoningConfig) {
+        this.reasoningConfig = reasoningConfig == null ? Map.of() : Map.copyOf(reasoningConfig);
     }
 
     public Optional<Integer> groupedDecodeQkvSplitSize() {

@@ -93,6 +93,12 @@ public class ChatCompletionService {
         if (request.getMaxTokens() != null) {
             params.withMaxTokens(request.getMaxTokens());
         }
+        if (request.getThinkingTokenBudget() != null) {
+            params.withThinkingTokenBudget(request.getThinkingTokenBudget());
+        }
+        if (request.getReasoningEndStrPrefix() != null) {
+            params.withReasoningEndStrPrefix(request.getReasoningEndStrPrefix());
+        }
         for (ChatCompletionRequestMessage m : request.getMessages()) {
             if (m.getActualInstance() instanceof ChatCompletionRequestUserMessage) {
                 ChatCompletionRequestUserMessageContent content = m.getChatCompletionRequestUserMessage().getContent();

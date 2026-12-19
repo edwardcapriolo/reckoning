@@ -137,7 +137,6 @@ public class GenerationEngineRef {
         ResponseContext context = new ResponseContext(model);
         IncrementalToolCallParser toolParser = model.getToolCallParser().incremental();
         Random random = parameters.seed.map(Random::new).orElseGet(Random::new);
-        Optional<LogitsProcessorRef> processor = LogitsProcessorFactory.createRef(model, parameters, sketchesSettings);
         long[] encoded = model.encodeText(promptContext.getPrompt());
         throwIfInterrupted();
         if (encoded.length > 0 && encoded[0] == model.config.bosToken) {
@@ -152,6 +151,8 @@ public class GenerationEngineRef {
         }
         int[] promptTokens = model.constructPromptTokens(encoded);
         int promptLength = promptTokens.length;
+        Optional<LogitsProcessorRef> processor = LogitsProcessorFactory.createRef(model, parameters, sketchesSettings,
+                model.reasoningPromptStartsInReasoning(promptContext.getPrompt()));
 
         try (TensorRef logits = allocateLogits(model);
              TensorRef argMaxScratch = allocateArgMaxScratch(model);

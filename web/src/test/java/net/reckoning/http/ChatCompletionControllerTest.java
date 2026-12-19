@@ -153,6 +153,33 @@ public class ChatCompletionControllerTest {
     }
 
     @Test
+    public void requestMapsReasoningBudgetAndEndPrefix() {
+        CreateChatCompletionRequest request = new CreateChatCompletionRequest()
+                .model("TinyLlama-1.1B-Chat-v1.0-Jlama-Q4")
+                .thinkingTokenBudget(32)
+                .reasoningEndStrPrefix("This is my final result.")
+                .stop(null);
+        request.addMessagesItem(new ChatCompletionRequestMessage(
+                new ChatCompletionRequestUserMessage().content(
+                        new ChatCompletionRequestUserMessageContent("Solve this."))));
+
+        CausalLanguageModel model = Mockito.mock(CausalLanguageModel.class);
+        io.teknek.reckoning.safetensors.prompt.PromptSupport promptSupport =
+                Mockito.mock(io.teknek.reckoning.safetensors.prompt.PromptSupport.class);
+        io.teknek.reckoning.safetensors.prompt.PromptSupport.Builder builder =
+                Mockito.mock(io.teknek.reckoning.safetensors.prompt.PromptSupport.Builder.class);
+        Mockito.when(model.promptSupport()).thenReturn(Optional.of(promptSupport));
+        Mockito.when(promptSupport.builder()).thenReturn(builder);
+        Mockito.when(builder.addUserMessage(Mockito.anyString())).thenReturn(builder);
+
+        Either<Error, PreparedRequest> response = ChatCompletionService.mapRequest(new HashMap<>(), model, request);
+        PreparedRequest prepared = (PreparedRequest) response.productElement(0);
+        assertEquals(32, prepared.generatorParameters().thinkingTokenBudget.orElseThrow());
+        assertEquals("This is my final result.",
+                prepared.generatorParameters().reasoningEndStrPrefix.orElseThrow());
+    }
+
+    @Test
     public void requestMapsGuidedJson() {
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");

@@ -13,6 +13,11 @@ assistant final answer -> content
 assistant reasoning    -> reasoning_content
 ```
 
+Chat completion requests may also provide the request-scoped reasoning controls
+`thinking_token_budget` and `reasoning_end_str_prefix`. The model's
+`reasoning_start_str` and `reasoning_end_str` remain serving configuration;
+the prefix is forced immediately before the configured end marker.
+
 This matters for local agents and tools. Reasoning text can be displayed to the user or logged separately without being fed back into the next model turn as normal assistant content.
 
 ## Nanocode Behavior

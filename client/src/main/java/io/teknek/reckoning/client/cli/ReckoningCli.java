@@ -52,10 +52,18 @@ public final class ReckoningCli {
     private static void serve(ModelsApi api, Options options) throws IOException {
         ServeRequest request = new ServeRequest().owner(options.owner()).name(options.name())
                 .type(ServeRequest.TypeEnum.valueOf(options.type().toUpperCase()));
+        Map<String, Object> config = new HashMap<>();
         if (options.configJson() != null) {
-            request.config(JSON.readValue(options.configJson(), new TypeReference<Map<String, Object>>() { }));
+            config.putAll(JSON.readValue(options.configJson(), new TypeReference<Map<String, Object>>() { }));
         } else if (options.configFile() != null) {
-            request.config(JSON.readValue(Files.readString(options.configFile()), new TypeReference<Map<String, Object>>() { }));
+            config.putAll(JSON.readValue(Files.readString(options.configFile()), new TypeReference<Map<String, Object>>() { }));
+        }
+        if (options.reasoningConfigJson() != null) {
+            config.put("reasoningConfig", JSON.readValue(options.reasoningConfigJson(),
+                    new TypeReference<Map<String, Object>>() { }));
+        }
+        if (!config.isEmpty()) {
+            request.config(config);
         }
         Response<ServeResponse> response = api.serveModel(request).execute();
         requireSuccess(response, "serve");
@@ -83,10 +91,11 @@ public final class ReckoningCli {
         System.out.println("Usage:");
         System.out.println("  reckoning fetch OWNER MODEL [--endpoint URL]");
         System.out.println("  reckoning serve OWNER MODEL --type TYPE [--config-json JSON] [--config FILE]");
+        System.out.println("    [--reasoning-config JSON]");
     }
 
     private record Options(String command, String endpoint, String owner, String name, String type,
-                           String configJson, Path configFile) {
+                            String configJson, Path configFile, String reasoningConfigJson) {
         static Options parse(String[] args) {
             if (args.length < 3) throw new IllegalArgumentException("owner and model are required");
             Map<String, String> flags = new HashMap<>();
@@ -99,6 +108,7 @@ public final class ReckoningCli {
             String type = flags.get("--type");
             String configJson = flags.get("--config-json");
             String configPath = flags.get("--config");
+            String reasoningConfigJson = flags.get("--reasoning-config");
             if ("serve".equals(args[0]) && type == null) {
                 throw new IllegalArgumentException("--type is required for serve");
             }
@@ -106,7 +116,8 @@ public final class ReckoningCli {
                 throw new IllegalArgumentException("use either --config-json or --config");
             }
             return new Options(args[0], flags.getOrDefault("--endpoint", "http://localhost:8080"),
-                    args[1], args[2], type, configJson, configPath == null ? null : Path.of(configPath));
+                    args[1], args[2], type, configJson, configPath == null ? null : Path.of(configPath),
+                    reasoningConfigJson);
         }
     }
 }

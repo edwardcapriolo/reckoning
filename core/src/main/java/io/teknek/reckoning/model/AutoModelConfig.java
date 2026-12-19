@@ -37,6 +37,7 @@ public record AutoModelConfig(
         Optional<Integer> groupedDecodeQkvSplitSize,
         Optional<Boolean> tensorPlanTrace,
         Optional<Map<String, Object>> generationOptions,
+        Optional<Map<String, Object>> reasoningConfig,
         Optional<KvBufferCache> kvBufferCache,
         Optional<QuantizeOnDemand> quantizeOnDemand) {
 
@@ -60,6 +61,7 @@ public record AutoModelConfig(
         groupedDecodeQkvSplitSize = groupedDecodeQkvSplitSize == null ? Optional.empty() : groupedDecodeQkvSplitSize;
         tensorPlanTrace = tensorPlanTrace == null ? Optional.empty() : tensorPlanTrace;
         generationOptions = generationOptions == null ? Optional.empty() : generationOptions;
+        reasoningConfig = reasoningConfig == null ? Optional.empty() : reasoningConfig;
         kvBufferCache = kvBufferCache == null ? Optional.empty() : kvBufferCache;
         quantizeOnDemand = quantizeOnDemand == null ? Optional.empty() : quantizeOnDemand;
     }

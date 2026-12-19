@@ -20,6 +20,8 @@ public class GeneratorParameters {
     public Optional<String> guidedRegex = Optional.empty();
     public Optional<String> guidedJson = Optional.empty();
     public Optional<Integer> maxTokens = Optional.empty();
+    public Optional<Integer> thinkingTokenBudget = Optional.empty();
+    public Optional<String> reasoningEndStrPrefix = Optional.empty();
     public Optional<Boolean> logProbs = Optional.empty();
     public Optional<Integer> topLogProbs = Optional.empty();
     public Optional<Float> xtcThreshold = Optional.empty();
@@ -74,6 +76,22 @@ public class GeneratorParameters {
 
     public GeneratorParameters withMaxTokens(int maxTokens){
         this.maxTokens = Optional.of(maxTokens);
+        return this;
+    }
+
+    public GeneratorParameters withThinkingTokenBudget(int budget) {
+        if (budget < 0) {
+            throw new IllegalArgumentException("thinkingTokenBudget must be >= 0");
+        }
+        this.thinkingTokenBudget = Optional.of(budget);
+        return this;
+    }
+
+    public GeneratorParameters withReasoningEndStrPrefix(String prefix) {
+        if (prefix == null) {
+            throw new IllegalArgumentException("reasoningEndStrPrefix must not be null");
+        }
+        this.reasoningEndStrPrefix = Optional.of(prefix);
         return this;
     }
 

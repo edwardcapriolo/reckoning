@@ -940,6 +940,15 @@ components:
             The total length of input tokens and generated tokens is limited by the model's context length. [Example Python code](https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken) for counting tokens.
           type: integer
           nullable: true
+        thinking_token_budget:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: Maximum number of generated reasoning tokens before the configured reasoning end sequence is forced.
+        reasoning_end_str_prefix:
+          type: string
+          nullable: true
+          description: Optional request-scoped text forced immediately before the configured reasoning end marker.
 
         seed:
           type: integer
