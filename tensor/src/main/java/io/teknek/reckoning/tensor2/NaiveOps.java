@@ -279,6 +279,24 @@ class NaiveOps implements TensorOps {
     }
 
     @Override
+    public Either<OpSupport, Void> add(Add operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        int[] outputCoordinates;
+        int[] leftCoordinates = new int[left.dims()];
+        int[] rightCoordinates = new int[right.dims()];
+        for (int flat = 0; flat < output.shape().size(); flat++) {
+            outputCoordinates = TensorLayouts.coordinates(output.shape(), flat);
+            mapBroadcastCoordinates(outputCoordinates, left, leftCoordinates);
+            mapBroadcastCoordinates(outputCoordinates, right, rightCoordinates);
+            output.set(left.get(leftCoordinates) + right.get(rightCoordinates), outputCoordinates);
+        }
+        return Either.Right(null);
+    }
+
+    @Override
     public Either<OpSupport, Void> reshape(TensorRef input, TensorRef output) {
         Preconditions.checkArgument(input.dims() == 2 && output.dims() == 2, "Reshape requires 2D tensors");
         Preconditions.checkArgument(input.shape().equals(output.shape()), "Input and output shapes must match");

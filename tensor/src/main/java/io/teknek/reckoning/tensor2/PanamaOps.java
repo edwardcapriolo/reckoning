@@ -393,18 +393,220 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> multiply(Multiply operation) {
-        operation.validate();
         TensorRef left = operation.left();
         TensorRef right = operation.right();
         TensorRef output = operation.output();
-        if (!supportsBroadcastMultiply(left) || !supportsBroadcastMultiply(right)
-                || !supportsBroadcastMultiply(output)) {
+        if (!supportsBroadcastBinary(left) || !supportsBroadcastBinary(right)
+                || !supportsBroadcastBinary(output)) {
             return Either.Left(OpSupport.Unsupported);
         }
 
         int rank = output.dims();
         if (rank == 0) {
             output.set(left.get() * right.get());
+            return Either.Right(null);
+        }
+        MultiplyPlan plan = multiplyPlan(left, right, output);
+        if (plan.innerStrideLeft() != 0 && plan.innerStrideLeft() != 1
+                || plan.innerStrideRight() != 0 && plan.innerStrideRight() != 1) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int parallelism = providerPool.getParallelism();
+        if (plan.outer() > 1 && plan.elements() >= 32 * 1024 && parallelism > 1) {
+            int tasksCount = Math.min(parallelism, plan.outer());
+            ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[tasksCount];
+            for (int task = 0; task < tasksCount; task++) {
+                int start = task * plan.outer() / tasksCount;
+                int end = (task + 1) * plan.outer() / tasksCount;
+                tasks[task] = providerPool.submit(() -> multiplyRange(left, right, output, plan, start, end));
+            }
+            for (ForkJoinTask<?> task : tasks) task.join();
+        } else {
+            multiplyRange(left, right, output, plan, 0, plan.outer());
+        }
+        return Either.Right(null);
+    }
+
+    private void multiplyRange(TensorRef left, TensorRef right, TensorRef output, MultiplyPlan plan,
+            int startOuter, int endOuter) {
+        MemorySegment leftMemory = left.memorySegment();
+        MemorySegment rightMemory = right.memorySegment();
+        MemorySegment outputMemory = output.memorySegment();
+        long leftBase = left.storageElementOffset(new int[left.dims()]);
+        long rightBase = right.storageElementOffset(new int[right.dims()]);
+        long outputBase = output.storageElementOffset(new int[output.dims()]);
+        int[] counters = new int[Math.max(0, plan.sizes().length - 1)];
+        long remaining = startOuter;
+        for (int dimension = 0; dimension < counters.length; dimension++) {
+            counters[dimension] = (int) (remaining % plan.sizes()[dimension + 1]);
+            remaining /= plan.sizes()[dimension + 1];
+            leftBase += (long) counters[dimension] * plan.leftStrides()[dimension + 1];
+            rightBase += (long) counters[dimension] * plan.rightStrides()[dimension + 1];
+            outputBase += (long) counters[dimension] * plan.outputStrides()[dimension + 1];
+        }
+        long[] bases = {leftBase, rightBase, outputBase};
+
+        int inner = plan.sizes()[0];
+        int width = F32_SPECIES.length();
+        int doubleUpper = inner - inner % (2 * width);
+        int upper = F32_SPECIES.loopBound(inner);
+        for (int outer = startOuter; outer < endOuter; outer++) {
+            long leftAddress = bases[0] * Float.BYTES;
+            long rightAddress = bases[1] * Float.BYTES;
+            long outputAddress = bases[2] * Float.BYTES;
+            boolean leftScalar = plan.innerStrideLeft() == 0;
+            boolean rightScalar = plan.innerStrideRight() == 0;
+            int column = 0;
+            for (; column < doubleUpper; column += 2 * width) {
+                FloatVector left0 = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
+                FloatVector right0 = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
+                FloatVector left1 = loadMultiplyVector(leftMemory, leftAddress, column + width, leftScalar);
+                FloatVector right1 = loadMultiplyVector(rightMemory, rightAddress, column + width, rightScalar);
+                left0.mul(right0).intoMemorySegment(outputMemory,
+                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+                left1.mul(right1).intoMemorySegment(outputMemory,
+                        outputAddress + (long) (column + width) * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+            }
+            for (; column < upper; column += width) {
+                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
+                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+            }
+            if (upper < inner) {
+                VectorMask<Float> mask = F32_SPECIES.indexInRange(upper, inner);
+                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, upper, leftScalar, mask);
+                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, upper, rightScalar, mask);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+            }
+            if (outer + 1 < endOuter) {
+                for (int dimension = 0; dimension < counters.length; dimension++) {
+                    counters[dimension]++;
+                    if (counters[dimension] < plan.sizes()[dimension + 1]) {
+                        bases[0] += plan.leftStrides()[dimension + 1];
+                        bases[1] += plan.rightStrides()[dimension + 1];
+                        bases[2] += plan.outputStrides()[dimension + 1];
+                        break;
+                    }
+                    counters[dimension] = 0;
+                    bases[0] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.leftStrides()[dimension + 1];
+                    bases[1] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.rightStrides()[dimension + 1];
+                    bases[2] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.outputStrides()[dimension + 1];
+                }
+            }
+        }
+    }
+
+    private static FloatVector loadMultiplyVector(MemorySegment memory, long base, int column,
+            boolean scalar) {
+        return scalar
+                ? FloatVector.broadcast(F32_SPECIES,
+                memory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, base))
+                : FloatVector.fromMemorySegment(F32_SPECIES, memory,
+                base + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private static FloatVector loadMultiplyVector(MemorySegment memory, long base, int column,
+            boolean scalar, VectorMask<Float> mask) {
+        return scalar
+                ? FloatVector.broadcast(F32_SPECIES,
+                memory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, base))
+                : FloatVector.fromMemorySegment(F32_SPECIES, memory,
+                base + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+    }
+
+    private static MultiplyPlan multiplyPlan(TensorRef left, TensorRef right, TensorRef output) {
+        int rank = output.dims();
+        int[] outputStrides = output.strides();
+        int[] leftStrides = alignedBroadcastStrides(left, output);
+        int[] rightStrides = alignedBroadcastStrides(right, output);
+        Integer[] order = new Integer[rank];
+        for (int dimension = 0; dimension < rank; dimension++) order[dimension] = dimension;
+        java.util.Arrays.sort(order, java.util.Comparator.comparingInt(dimension -> outputStrides[dimension]));
+
+        int[] sizes = new int[rank];
+        int[] orderedLeft = new int[rank];
+        int[] orderedRight = new int[rank];
+        int[] orderedOutput = new int[rank];
+        int count = 0;
+        for (int index = 0; index < rank; index++) {
+            int dimension = order[index];
+            int size = output.shape().dim(dimension);
+            if (count > 0 && canCoalesce(sizes[count - 1], size,
+                    orderedLeft[count - 1], leftStrides[dimension],
+                    orderedRight[count - 1], rightStrides[dimension],
+                    orderedOutput[count - 1], outputStrides[dimension])) {
+                sizes[count - 1] = Math.multiplyExact(sizes[count - 1], size);
+            } else {
+                sizes[count] = size;
+                orderedLeft[count] = leftStrides[dimension];
+                orderedRight[count] = rightStrides[dimension];
+                orderedOutput[count] = outputStrides[dimension];
+                count++;
+            }
+        }
+        int[] finalSizes = java.util.Arrays.copyOf(sizes, count);
+        int[] finalLeft = java.util.Arrays.copyOf(orderedLeft, count);
+        int[] finalRight = java.util.Arrays.copyOf(orderedRight, count);
+        int[] finalOutput = java.util.Arrays.copyOf(orderedOutput, count);
+        int outer = 1;
+        for (int dimension = 1; dimension < count; dimension++) {
+            outer = Math.multiplyExact(outer, finalSizes[dimension]);
+        }
+        return new MultiplyPlan(finalSizes, finalLeft, finalRight, finalOutput,
+                outer, Math.multiplyExact(outer, finalSizes[0]));
+    }
+
+    private static boolean canCoalesce(int innerSize, int outerSize,
+            int innerLeft, int outerLeft, int innerRight, int outerRight,
+            int innerOutput, int outerOutput) {
+        return innerSize == 1 || outerSize == 1
+                || (outerLeft == innerLeft * innerSize
+                && outerRight == innerRight * innerSize
+                && outerOutput == innerOutput * innerSize);
+    }
+
+    private static int[] alignedBroadcastStrides(TensorRef input, TensorRef output) {
+        int rank = output.dims();
+        int[] inputStrides = input.strides();
+        int[] result = new int[rank];
+        int offset = rank - input.dims();
+        for (int dimension = 0; dimension < rank; dimension++) {
+            if (dimension < offset) {
+                result[dimension] = 0;
+            } else {
+                int inputDimension = dimension - offset;
+                result[dimension] = input.shape().dim(inputDimension) == 1
+                        && output.shape().dim(dimension) != 1
+                        ? 0 : inputStrides[inputDimension];
+            }
+        }
+        return result;
+    }
+
+    private record MultiplyPlan(int[] sizes, int[] leftStrides, int[] rightStrides,
+            int[] outputStrides, int outer, long elements) {
+        int innerStrideLeft() { return leftStrides[0]; }
+        int innerStrideRight() { return rightStrides[0]; }
+    }
+
+    @Override
+    public Either<OpSupport, Void> add(Add operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        if (!supportsBroadcastBinary(left) || !supportsBroadcastBinary(right)
+                || !supportsBroadcastBinary(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int rank = output.dims();
+        if (rank == 0) {
+            output.set(left.get() + right.get());
             return Either.Right(null);
         }
         int columns = output.shape().last();
@@ -418,7 +620,6 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                 || (rightStrides[rank - 1] != 0 && rightStrides[rank - 1] != 1)) {
             return Either.Left(OpSupport.Unsupported);
         }
-
         MemorySegment leftMemory = left.memorySegment();
         MemorySegment rightMemory = right.memorySegment();
         MemorySegment outputMemory = output.memorySegment();
@@ -443,7 +644,7 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                         rightMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, rightAddress))
                         : FloatVector.fromMemorySegment(F32_SPECIES, rightMemory,
                         rightAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
-                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                leftValues.add(rightValues).intoMemorySegment(outputMemory,
                         outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
             }
             if (upper < columns) {
@@ -458,14 +659,14 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                         rightMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, rightAddress))
                         : FloatVector.fromMemorySegment(F32_SPECIES, rightMemory,
                         rightAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
-                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                leftValues.add(rightValues).intoMemorySegment(outputMemory,
                         outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
             }
         }
         return Either.Right(null);
     }
 
-    private static boolean supportsBroadcastMultiply(TensorRef tensor) {
+    private static boolean supportsBroadcastBinary(TensorRef tensor) {
         return "cpu".equals(tensor.device()) && tensor.dType() == DType.F32
                 && !tensor.shape().isSparse() && tensor.isContiguous();
     }

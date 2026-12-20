@@ -42,6 +42,11 @@ public interface TensorOps {
            return Either.Left(OpSupport.Unsupported);
       }
 
+      /** Out-of-place elementwise addition with broadcast inputs. */
+      default Either<OpSupport, Void> add(Add operation) {
+           return Either.Left(OpSupport.Unsupported);
+      }
+
       /** F32-computation softmax over the final tensor dimension. */
       default Either<OpSupport, Void> softmax(Softmax operation) {
            return Either.Left(OpSupport.Unsupported);

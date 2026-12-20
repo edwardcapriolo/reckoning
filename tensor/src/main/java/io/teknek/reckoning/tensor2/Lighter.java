@@ -875,6 +875,29 @@ public class Lighter {
         return multiply(new Multiply(left, right));
     }
 
+    /** Returns a new tensor for broadcast addition; neither operand is modified. */
+    public TensorRef add(Add operation) {
+        java.util.Objects.requireNonNull(operation, "operation");
+        operation.validateInputs();
+        TensorRef left = operation.left();
+        TensorRef output = allocate(left.dType(), TensorShape.of(operation.outputShape()), left.device());
+        try {
+            operation.output(output);
+            operation.validate();
+            for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+                if (entry.getValue().add(operation).isRight()) return output;
+            }
+            throw new IllegalStateException("No tensor operations support broadcast addition");
+        } catch (RuntimeException | Error error) {
+            output.close();
+            throw error;
+        }
+    }
+
+    public TensorRef add(TensorRef left, TensorRef right) {
+        return add(new Add(left, right));
+    }
+
     /** Executes {@code softmax(input, dim=-1, dtype=F32)} and returns its F32 result. */
     public TensorRef softmax(Softmax operation) {
         java.util.Objects.requireNonNull(operation, "operation");
