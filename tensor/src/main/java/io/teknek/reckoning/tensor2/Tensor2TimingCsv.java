@@ -92,6 +92,58 @@ final class Tensor2TimingCsv {
         }
     }
 
+    /** Records an elementwise operation using the generic shape columns for the performance gate. */
+    static void record(Multiply operation, TensorProviderKind provider, long elapsedNanos) {
+        if (!Boolean.getBoolean("reckoning.tensor2.timing.csv")) {
+            return;
+        }
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef result = operation.output();
+        double meanMs = elapsedNanos / 1_000_000.0;
+        double gflops = 2.0 * result.shape().size() / (elapsedNanos * 1_000_000.0);
+        String row = String.join(",",
+                TEST_IDENTITY.get() == null ? "" : TEST_IDENTITY.get(),
+                "multiply", provider.name(), "ELEMENTWISE", "NONE",
+                left.dType().name(), right.dType().name(), result.dType().name(),
+                shape(left), "", shape(right), "", shape(result), "",
+                "", "", "", "", "", "", "", Long.toString(elapsedNanos),
+                String.format(java.util.Locale.ROOT, "%.6f", meanMs),
+                String.format(java.util.Locale.ROOT, "%.6f", gflops)) + "\n";
+        write(row);
+    }
+
+    private static String shape(TensorRef tensor) {
+        int[] dimensions = tensor.shape().shapeArray();
+        StringBuilder result = new StringBuilder();
+        for (int dimension : dimensions) {
+            if (result.length() > 0) result.append('x');
+            result.append(dimension);
+        }
+        return result.toString();
+    }
+
+    private static void write(String row) {
+        Consumer<String> sink = IN_MEMORY_SINK.get();
+        if (sink != null) {
+            sink.accept(row);
+            return;
+        }
+        synchronized (LOCK) {
+            Path path = Path.of(System.getProperty("reckoning.tensor2.timing.csv.path",
+                    "target/tensor2-fuzzer-timings.csv"));
+            try {
+                if (Files.notExists(path)) {
+                    Files.createDirectories(path.toAbsolutePath().getParent());
+                    Files.writeString(path, HEADER, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                }
+                Files.writeString(path, row, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                throw new IllegalStateException("Unable to write tensor2 timing CSV: " + path, e);
+            }
+        }
+    }
+
     static void recordRows(TensorRef output, TensorRef input, TensorRef weights,
             int inputColumnStart, int weightColumnStart, int columnLength, int weightRowStart,
             int weightRowCount, int outputColumnStart, TensorProviderKind provider, Threading threading,

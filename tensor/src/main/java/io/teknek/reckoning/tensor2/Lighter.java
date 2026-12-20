@@ -143,6 +143,35 @@ public class Lighter {
                 sourceCoordinates, sidecars, canonicalQuantizedLayout);
     }
 
+    /** Creates a zero-copy view with a singleton dimension inserted at dimension zero. */
+    public TensorRef view(UnsqueezeView operation) {
+        Objects.requireNonNull(operation, "operation");
+        TensorRef source = Objects.requireNonNull(operation.source(), "source");
+        Preconditions.checkArgument(operation.dimension() == 0,
+                "Unsqueeze currently supports only dimension 0");
+        Preconditions.checkArgument(!source.shape().isSparse(),
+                "Unsqueeze views do not support sparse tensors");
+        Preconditions.checkArgument(source.sidecar(Q4Layout.SCALE_SIDECAR) == null
+                        && source.sidecar(Q8Layout.SCALE_SIDECAR) == null,
+                "Unsqueeze views do not support quantized sidecars");
+
+        int[] dimensions = source.shape().shapeArray();
+        int[] targetDimensions = new int[dimensions.length + 1];
+        targetDimensions[0] = 1;
+        System.arraycopy(dimensions, 0, targetDimensions, 1, dimensions.length);
+        TensorShape targetShape = TensorShape.of(targetDimensions);
+
+        int[] sourceStrides = source.strides();
+        int[] viewStrides = new int[sourceStrides.length + 1];
+        viewStrides[0] = source.dims() == 0 ? 1 : dimensions[0] * sourceStrides[0];
+        System.arraycopy(sourceStrides, 0, viewStrides, 1, sourceStrides.length);
+        java.util.function.Function<int[], int[]> sourceCoordinates = coordinates ->
+                java.util.Arrays.copyOfRange(coordinates, 1, coordinates.length);
+        return TensorRef.createView(source, targetShape, viewStrides,
+                source.storageElementOffset(new int[source.dims()]),
+                sourceCoordinates, Map.of(), source.hasCanonicalQuantizedLayout());
+    }
+
     /** Creates a zero-copy view that swaps two dimensions without moving the tensor payload. */
     public TensorRef view(TransposeView operation) {
         Objects.requireNonNull(operation, "operation");
@@ -813,6 +842,37 @@ public class Lighter {
 
     public TensorRef subtract(TensorRef left, TensorRef right) {
         return subtract(new Subtract(left, right));
+    }
+
+    /** Returns a new tensor for broadcast multiplication; neither operand is modified. */
+    public TensorRef multiply(Multiply operation) {
+        java.util.Objects.requireNonNull(operation, "operation");
+        operation.validateInputs();
+        TensorRef left = operation.left();
+        TensorRef output = allocate(left.dType(), TensorShape.of(operation.outputShape()), left.device());
+        try {
+            operation.output(output);
+            operation.validate();
+            for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+                Map<String, String> metricTags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+                Timer timer = metricRegistry.timer(new MetricName("tensor2.multiply.time", metricTags));
+                long startNanos = System.nanoTime();
+                if (entry.getValue().multiply(operation).isRight()) {
+                    long elapsedNanos = System.nanoTime() - startNanos;
+                    timer.update(elapsedNanos, TimeUnit.NANOSECONDS);
+                    Tensor2TimingCsv.record(operation, entry.getKey(), elapsedNanos);
+                    return output;
+                }
+            }
+            throw new IllegalStateException("No tensor operations support broadcast multiplication");
+        } catch (RuntimeException | Error error) {
+            output.close();
+            throw error;
+        }
+    }
+
+    public TensorRef multiply(TensorRef left, TensorRef right) {
+        return multiply(new Multiply(left, right));
     }
 
     /** Executes {@code softmax(input, dim=-1, dtype=F32)} and returns its F32 result. */

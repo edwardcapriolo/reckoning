@@ -11,6 +11,59 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TensorRefViewTest {
     @Test
+    void unsqueezePrependsSingletonDimensionAndPreservesAliasing() {
+        Lighter lighter = new Lighter(new MetricRegistry());
+        try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3));
+             TensorRef view = lighter.view(new UnsqueezeView().source(source).dimension(0))) {
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 3; column++) {
+                    source.set(row * 10.0f + column, row, column);
+                }
+            }
+
+            assertEquals(TensorShape.of(1, 2, 3), view.shape());
+            assertEquals(12.0f, view.get(0, 1, 2));
+            view.set(99.0f, 0, 1, 2);
+            assertEquals(99.0f, source.get(1, 2));
+        }
+    }
+
+    @Test
+    void repeatedUnsqueezePrependsEachSingletonDimension() {
+        Lighter lighter = new Lighter(new MetricRegistry());
+        try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3));
+             TensorRef first = lighter.view(new UnsqueezeView().source(source).dimension(0));
+             TensorRef second = lighter.view(new UnsqueezeView().source(first).dimension(0))) {
+            source.set(7.0f, 1, 2);
+            assertEquals(TensorShape.of(1, 1, 2, 3), second.shape());
+            assertEquals(7.0f, second.get(0, 0, 1, 2));
+        }
+    }
+
+    @Test
+    void unsqueezeRejectsUnsupportedDimensionsAndQuantizedSidecars() {
+        Lighter lighter = new Lighter(new MetricRegistry());
+        try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3));
+             TensorRef q4 = lighter.allocate(DType.Q4, TensorShape.of(1, 32))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> lighter.view(new UnsqueezeView().source(source).dimension(1)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> lighter.view(new UnsqueezeView().source(source).dimension(-1)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> lighter.view(new UnsqueezeView().source(q4).dimension(0)));
+        }
+    }
+
+    @Test
+    void unsqueezeViewCannotBeReadAfterParentCloses() {
+        Lighter lighter = new Lighter(new MetricRegistry());
+        TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3));
+        TensorRef view = lighter.view(new UnsqueezeView().source(source).dimension(0));
+        source.close();
+        assertThrows(RuntimeException.class, () -> view.get(0, 0, 0));
+    }
+
+    @Test
     void displaysZeroCopyColumnViewsAndPreservesParentAliasing() {
         Lighter lighter = new Lighter(new MetricRegistry());
         try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 16));

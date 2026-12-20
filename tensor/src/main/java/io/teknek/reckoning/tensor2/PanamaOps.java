@@ -392,6 +392,113 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     }
 
     @Override
+    public Either<OpSupport, Void> multiply(Multiply operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        if (!supportsBroadcastMultiply(left) || !supportsBroadcastMultiply(right)
+                || !supportsBroadcastMultiply(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+
+        int rank = output.dims();
+        if (rank == 0) {
+            output.set(left.get() * right.get());
+            return Either.Right(null);
+        }
+        int columns = output.shape().last();
+        int outer = Math.toIntExact(output.shape().size() / columns);
+        int[] outputCoordinates = new int[rank];
+        int[] leftCoordinates = new int[left.dims()];
+        int[] rightCoordinates = new int[right.dims()];
+        int[] leftStrides = broadcastStrides(left, output);
+        int[] rightStrides = broadcastStrides(right, output);
+        if ((leftStrides[rank - 1] != 0 && leftStrides[rank - 1] != 1)
+                || (rightStrides[rank - 1] != 0 && rightStrides[rank - 1] != 1)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+
+        MemorySegment leftMemory = left.memorySegment();
+        MemorySegment rightMemory = right.memorySegment();
+        MemorySegment outputMemory = output.memorySegment();
+        int upper = F32_SPECIES.loopBound(columns);
+        for (int outerIndex = 0; outerIndex < outer; outerIndex++) {
+            outputCoordinates = TensorLayouts.coordinates(output.shape(), outerIndex * columns);
+            int leftBase = broadcastBase(left, leftCoordinates, outputCoordinates, leftStrides);
+            int rightBase = broadcastBase(right, rightCoordinates, outputCoordinates, rightStrides);
+            long outputAddress = output.memorySegmentOffset(outerIndex * columns);
+            long leftAddress = (long) leftBase * Float.BYTES;
+            long rightAddress = (long) rightBase * Float.BYTES;
+            boolean leftScalar = leftStrides[rank - 1] == 0;
+            boolean rightScalar = rightStrides[rank - 1] == 0;
+            for (int column = 0; column < upper; column += F32_SPECIES.length()) {
+                FloatVector leftValues = leftScalar
+                        ? FloatVector.broadcast(F32_SPECIES,
+                        leftMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, leftAddress))
+                        : FloatVector.fromMemorySegment(F32_SPECIES, leftMemory,
+                        leftAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+                FloatVector rightValues = rightScalar
+                        ? FloatVector.broadcast(F32_SPECIES,
+                        rightMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, rightAddress))
+                        : FloatVector.fromMemorySegment(F32_SPECIES, rightMemory,
+                        rightAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+            }
+            if (upper < columns) {
+                VectorMask<Float> mask = F32_SPECIES.indexInRange(upper, columns);
+                FloatVector leftValues = leftScalar
+                        ? FloatVector.broadcast(F32_SPECIES,
+                        leftMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, leftAddress))
+                        : FloatVector.fromMemorySegment(F32_SPECIES, leftMemory,
+                        leftAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+                FloatVector rightValues = rightScalar
+                        ? FloatVector.broadcast(F32_SPECIES,
+                        rightMemory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, rightAddress))
+                        : FloatVector.fromMemorySegment(F32_SPECIES, rightMemory,
+                        rightAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+            }
+        }
+        return Either.Right(null);
+    }
+
+    private static boolean supportsBroadcastMultiply(TensorRef tensor) {
+        return "cpu".equals(tensor.device()) && tensor.dType() == DType.F32
+                && !tensor.shape().isSparse() && tensor.isContiguous();
+    }
+
+    private static int[] broadcastStrides(TensorRef input, TensorRef output) {
+        int rank = output.dims();
+        int[] inputStrides = input.strides();
+        int[] result = new int[rank];
+        int offset = rank - input.dims();
+        for (int dimension = 0; dimension < rank; dimension++) {
+            if (dimension < offset) {
+                result[dimension] = 0;
+            } else {
+                int inputDimension = dimension - offset;
+                result[dimension] = input.shape().dim(inputDimension) == 1
+                        && output.shape().dim(dimension) != 1 ? 0 : inputStrides[inputDimension];
+            }
+        }
+        return result;
+    }
+
+    private static int broadcastBase(TensorRef input, int[] inputCoordinates, int[] outputCoordinates,
+            int[] broadcastStrides) {
+        int offset = outputCoordinates.length - input.dims();
+        for (int dimension = 0; dimension < input.dims(); dimension++) {
+            int outputDimension = offset + dimension;
+            inputCoordinates[dimension] = broadcastStrides[outputDimension] == 0
+                    ? 0 : outputCoordinates[outputDimension];
+        }
+        return input.storageElementOffset(inputCoordinates);
+    }
+
+    @Override
     public Either<OpSupport, Void> softmax(Softmax operation) {
         operation.validate();
         TensorRef input = operation.source();

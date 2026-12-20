@@ -21,6 +21,22 @@ public final class TensorTestSupport {
         return tensor;
     }
 
+    /** Creates an F32 tensor with arbitrary rank from row-major values. */
+    public static FloatBufferTensor tensorOf(TensorShape shape, float... values) {
+        assertEquals(shape.size(), values.length, "tensor value count must match shape");
+        FloatBufferTensor tensor = new FloatBufferTensor(shape);
+        int[] coordinates = new int[shape.dims()];
+        for (int index = 0; index < values.length; index++) {
+            int remaining = index;
+            for (int dimension = shape.dims() - 1; dimension >= 0; dimension--) {
+                coordinates[dimension] = remaining % shape.dim(dimension);
+                remaining /= shape.dim(dimension);
+            }
+            tensor.set(values[index], coordinates);
+        }
+        return tensor;
+    }
+
     /** Creates a deterministic F32 tensor from a small integer hash, useful for repeatable test fixtures. */
     public static FloatBufferTensor deterministicTensor(int rows, int cols, int seed) {
         FloatBufferTensor tensor = new FloatBufferTensor(rows, cols);
