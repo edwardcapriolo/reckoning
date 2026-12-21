@@ -1,5 +1,6 @@
 package io.teknek.reckoning.tensor2;
 
+import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor.TensorTestSupport;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class MultiplyTest {
+    @Test
+    void broadcastsSlicedInputsAcrossMultipleOuterAxesAndAVectorTail() {
+        Lighter lighter = new Lighter();
+        try (TensorRef a = lighter.allocate(DType.F32, TensorShape.of(2, 2, 1, 3, 1));
+             TensorRef b = lighter.allocate(DType.F32, TensorShape.of(2, 1, 4, 1, 17));
+             TensorRef left = a.slice(1);
+             TensorRef right = b.slice(1)) {
+            for (int i = 0; i < 2; i++) {
+                for (int k = 0; k < 3; k++) {
+                    left.set(1 + 3 * i + k, i, 0, k, 0);
+                }
+            }
+            for (int j = 0; j < 4; j++) {
+                for (int c = 0; c < 17; c++) {
+                    right.set(1 + 17 * j + c, 0, j, 0, c);
+                }
+            }
+            try (TensorRef out = lighter.multiply(left, right)) {
+                assertArrayEquals(new int[] {2, 4, 3, 17}, out.shape().shapeArray());
+                for (int i = 0; i < 2; i++) {
+                    for (int j = 0; j < 4; j++) {
+                        for (int k = 0; k < 3; k++) {
+                            for (int c = 0; c < 17; c++) {
+                                assertEquals((1 + 3 * i + k) * (1 + 17 * j + c), out.get(i, j, k, c));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     void multipliesEqualRankMatrices() {
         try (TensorRef left = TensorRef.owned(TensorTestSupport.tensorOf(2, 2,
