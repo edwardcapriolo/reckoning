@@ -8,6 +8,32 @@ typedef enum tensor2_status {
     TENSOR2_UNSUPPORTED = 1
 } tensor2_status;
 
+tensor2_status tensor2_conv1d_f32(
+        float *result,
+        const float *input,
+        const float *weight,
+        const float *bias,
+        int batch,
+        int input_channels,
+        int input_length,
+        int output_channels,
+        int output_length,
+        int kernel,
+        int stride,
+        int padding,
+        int dilation,
+        int groups,
+        int input_batch_stride,
+        int input_channel_stride,
+        int input_time_stride,
+        int weight_output_stride,
+        int weight_input_stride,
+        int weight_kernel_stride,
+        int output_batch_stride,
+        int output_channel_stride,
+        int output_time_stride,
+        int bias_stride);
+
 tensor2_status tensor2_dot_product_rows_f32_f32(
         float *result,
         const float *input,

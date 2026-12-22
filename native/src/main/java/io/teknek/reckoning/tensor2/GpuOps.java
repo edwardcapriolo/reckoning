@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class GpuOps implements TensorOps, AutoCloseable {
     private static final int INPUT_SCRATCH_SIZE = 1 << 24;
     private static final int RESULT_SCRATCH_SIZE = 1 << 24;
-    private static final int PARAMS_SIZE = 8 * Integer.BYTES;
+    private static final int PARAMS_SIZE = 16 * Integer.BYTES;
     private static final AtomicLong GPU_CALLS = new AtomicLong();
     private static volatile RuntimeState runtime;
     private static volatile Throwable unavailable;
@@ -38,6 +38,37 @@ public final class GpuOps implements TensorOps, AutoCloseable {
     /** Counts successful Tensor2 GPU submissions, not provider dispatch attempts. */
     public static long gpuCalls() {
         return GPU_CALLS.get();
+    }
+
+    @Override
+    public Either<OpSupport, Void> conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef input = operation.input();
+        TensorRef weight = operation.weight();
+        TensorRef output = operation.output();
+        TensorRef bias = operation.bias().orElse(null);
+        if (input.dType() != DType.F32 || weight.dType() != DType.F32 || output.dType() != DType.F32
+                || input.dims() != 3 || weight.dims() != 3 || output.dims() != 3
+                || !input.isContiguous() || !weight.isContiguous() || !output.isContiguous()
+                || !"gpu".equals(input.device()) || !"gpu".equals(weight.device())
+                || !"gpu".equals(output.device()) || operation.groups() <= 0) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        synchronized (GpuOps.class) {
+            try {
+                RuntimeState state = state();
+                Tensor2GpuNative.conv1dF32Device(state.scratchId, state.conv1dShaderId,
+                        input.deviceHandle(), weight.deviceHandle(), bias == null ? 0L : bias.deviceHandle(),
+                        output.deviceHandle(),
+                        input.shape().dim(0), input.shape().dim(1), input.shape().dim(2),
+                        weight.shape().dim(0), output.shape().dim(2), weight.shape().dim(2),
+                        operation.stride(), operation.padding(), operation.dilation(), operation.groups());
+                GPU_CALLS.incrementAndGet();
+                return Either.Right(null);
+            } catch (LinkageError | RuntimeException e) {
+                return Either.Left(OpSupport.Unsupported);
+            }
+        }
     }
 
     @Override
@@ -193,11 +224,12 @@ public final class GpuOps implements TensorOps, AutoCloseable {
                 if (values.get(0) < 0) throw new IllegalStateException("No GPU adapter");
                 long i8Shader = registerShader("/gemm_i8q4.wgsl");
                 long f32Shader = registerShader("/gemm_q4.wgsl");
+                long conv1dShader = registerShader("/conv1d_f32.wgsl");
                 long scaleShader = registerScaleShader("/scale_f32.wgsl");
                  long scratch = NativeGPU.register_scratch_buffers(PARAMS_SIZE, INPUT_SCRATCH_SIZE,
                         RESULT_SCRATCH_SIZE);
                 if (scratch < 0) throw new IllegalStateException("GPU scratch allocation failed");
-                runtime = new RuntimeState(scratch, i8Shader, f32Shader, scaleShader);
+                runtime = new RuntimeState(scratch, i8Shader, f32Shader, conv1dShader, scaleShader);
                 return runtime;
             } catch (Throwable t) {
                 unavailable = t;
@@ -236,6 +268,7 @@ public final class GpuOps implements TensorOps, AutoCloseable {
         }
     }
 
-    private record RuntimeState(long scratchId, long i8ShaderId, long f32ShaderId, long scaleShaderId) {
+    private record RuntimeState(long scratchId, long i8ShaderId, long f32ShaderId,
+            long conv1dShaderId, long scaleShaderId) {
     }
 }

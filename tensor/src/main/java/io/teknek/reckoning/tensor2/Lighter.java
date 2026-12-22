@@ -334,6 +334,33 @@ public class Lighter {
         return allocator.allocateDirty(dType, shape);
     }
 
+    /** Executes a provider-backed batched Conv1D operation. */
+    public TensorRef conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef output = operation.output();
+        if (output == null) {
+            output = allocate(operation.input().dType(), operation.outputShape(), operation.input().device());
+            operation.output(output);
+        }
+        for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+            Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+            Timer timer = metricRegistry.timer(new MetricName("tensor2.conv1d.time", tags));
+            long startNanos = System.nanoTime();
+            Either<OpSupport, Void> outcome = entry.getValue().conv1d(operation);
+            if (outcome.isRight()) {
+                timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+                metricRegistry.meter(new MetricName("tensor2.conv1d", tags)).mark();
+                observe("conv1d", entry.getKey(), true, output.dType(), operation.input().dType(),
+                        operation.weight().dType(), tags);
+                return output;
+            }
+            metricRegistry.meter(new MetricName("tensor2.conv1d.unsupported", tags)).mark();
+            observe("conv1d", entry.getKey(), false, output.dType(), operation.input().dType(),
+                    operation.weight().dType(), tags);
+        }
+        throw new IllegalStateException("No tensor operations support Conv1D");
+    }
+
     /** Clears tensor payload and quantization sidecar storage. */
     public void clear(TensorRef target) {
         Preconditions.checkArgument(target != null, "Target tensor must be set");

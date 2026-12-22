@@ -10,6 +10,26 @@ public final class Tensor2GpuNative {
     private Tensor2GpuNative() {
     }
 
+    private static final FunctionDescriptor CONV1D_F32_DEVICE = FunctionDescriptor.ofVoid(
+            NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG,
+            NativeGPU.C_LONG,
+            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
+            NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT);
+    private static final MethodHandle CONV1D_F32_DEVICE_HANDLE = Linker.nativeLinker().downcallHandle(
+            NativeGPU.findOrThrow("tensor2_gpu_conv1d_f32_device"), CONV1D_F32_DEVICE);
+
+    public static void conv1dF32Device(long scratchId, long shaderId, long input, long weights, long bias, long result,
+            int batch, int inputChannels, int inputLength, int outputChannels, int outputLength,
+            int kernel, int stride, int padding, int dilation, int groups) {
+        try {
+            CONV1D_F32_DEVICE_HANDLE.invokeExact(scratchId, shaderId, input, weights, bias, result, batch,
+                    inputChannels, inputLength, outputChannels, outputLength, kernel, stride, padding,
+                    dilation, groups);
+        } catch (Throwable e) {
+            throw new AssertionError("Tensor2 GPU Conv1D downcall failed", e);
+        }
+    }
+
     private static final FunctionDescriptor BATCH_DOT = FunctionDescriptor.ofVoid(
             NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_POINTER, NativeGPU.C_POINTER,
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_LONG, NativeGPU.C_LONG,

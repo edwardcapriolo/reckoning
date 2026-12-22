@@ -62,6 +62,35 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     }
 
     @Override
+    public Either<OpSupport, Void> conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef input = operation.input();
+        TensorRef weight = operation.weight();
+        TensorRef output = operation.output();
+        TensorRef bias = operation.bias().orElse(null);
+        if (!loaded || !"cpu".equals(input.device()) || input.dType() != DType.F32
+                || weight.dType() != DType.F32 || output.dType() != DType.F32
+                || !input.isContiguous() || !weight.isContiguous() || !output.isContiguous()
+                || bias != null && (!bias.isContiguous() || bias.dType() != DType.F32)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        try {
+            int status = Tensor2Native.tensor2_conv1d_f32(
+                    baseSegment(output), baseSegment(input), baseSegment(weight),
+                    bias == null ? MemorySegment.NULL : baseSegment(bias),
+                    input.shape().dim(0), input.shape().dim(1), input.shape().dim(2),
+                    weight.shape().dim(0), output.shape().dim(2), weight.shape().dim(2),
+                    operation.stride(), operation.padding(), operation.dilation(), operation.groups(),
+                    input.stride(0), input.stride(1), input.stride(2),
+                    weight.stride(0), weight.stride(1), weight.stride(2),
+                    output.stride(0), output.stride(1), output.stride(2), bias == null ? 0 : bias.stride(1));
+            return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+        } catch (LinkageError | RuntimeException e) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+    }
+
+    @Override
     public Either<OpSupport, Void> exp(TensorRef input, TensorRef output, int offset, int length) {
         if (input.dType() != DType.F32 || output.dType() != DType.F32
                 || !input.shape().equals(output.shape()) || input.dims() != 2
@@ -733,6 +762,6 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     }
 
     private static MemorySegment baseSegment(TensorRef tensor) {
-        return tensor.memorySegment().asSlice(tensor.memorySegmentOffset(tensor.shape().getOffset(0, 0)));
+        return tensor.memorySegment().asSlice(tensor.memorySegmentOffset(0));
     }
 }

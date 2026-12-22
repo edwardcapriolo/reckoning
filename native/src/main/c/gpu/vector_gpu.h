@@ -49,6 +49,10 @@ void tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc);
+void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
+        int64_t weights, int64_t bias, int64_t result, int batch, int input_channels, int input_length,
+        int output_channels, int output_length, int kernel, int stride, int padding,
+        int dilation, int groups);
 void gpu_gemm_batch(int64_t scratch_id, int64_t shader, int batch_num, const void *a, const void *a2, int aoffset, int alimit, const int64_t *bid, const int64_t *bid2, int boffset, int blimit, float **r, int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc, int m1_optimized);
 void gpu_decode_paged_attention_head(int64_t scratch_id, int64_t shader, const void *query, int qoffset, const int64_t *kid, const int64_t *vid, int page_count, int visible_rows, int page_rows, int head_size, int kv_offset, int key_stride, int value_stride, float *out, int out_offset, int out_stride, float scale, int key_buffer_size, int value_buffer_size);
 void gpu_decode_attention_packed_head(int64_t scratch_id, int64_t shader, const void *query, int qoffset, const void *key, int key_size, const void *value, int value_size, float *out, int out_offset, int visible_rows, int head_size, float scale);

@@ -9,6 +9,49 @@ import java.util.Arrays;
 class NaiveOps implements TensorOps {
 
     @Override
+    public Either<OpSupport, Void> conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef input = operation.input();
+        TensorRef weight = operation.weight();
+        TensorRef output = operation.output();
+        if (!"cpu".equals(input.device()) || input.dType() != DType.F32
+                || weight.dType() != DType.F32 || output.dType() != DType.F32) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int batch = input.shape().dim(0);
+        int inputChannels = input.shape().dim(1);
+        int inputLength = input.shape().dim(2);
+        int outputChannels = weight.shape().dim(0);
+        int kernel = weight.shape().dim(2);
+        int outputLength = output.shape().dim(2);
+        int groups = operation.groups();
+        int inputChannelsPerGroup = inputChannels / groups;
+        int outputChannelsPerGroup = outputChannels / groups;
+        TensorRef bias = operation.bias().orElse(null);
+        for (int b = 0; b < batch; b++) {
+            for (int outputChannel = 0; outputChannel < outputChannels; outputChannel++) {
+                int group = outputChannel / outputChannelsPerGroup;
+                for (int outputTime = 0; outputTime < outputLength; outputTime++) {
+                    float sum = bias == null ? 0.0f : bias.get(0, outputChannel);
+                    int inputStart = outputTime * operation.stride() - operation.padding();
+                    for (int inputChannel = 0; inputChannel < inputChannelsPerGroup; inputChannel++) {
+                        int sourceChannel = group * inputChannelsPerGroup + inputChannel;
+                        for (int kernelIndex = 0; kernelIndex < kernel; kernelIndex++) {
+                            int sourceTime = inputStart + kernelIndex * operation.dilation();
+                            if (sourceTime >= 0 && sourceTime < inputLength) {
+                                sum += input.get(b, sourceChannel, sourceTime)
+                                        * weight.get(outputChannel, inputChannel, kernelIndex);
+                            }
+                        }
+                    }
+                    output.set(sum, b, outputChannel, outputTime);
+                }
+            }
+        }
+        return Either.Right(null);
+    }
+
+    @Override
     public Either<OpSupport, Void> sigmoid(TensorRef target) {
         for (int row = 0; row < target.shape().first(); row++) {
             for (int column = 0; column < target.shape().last(); column++) {

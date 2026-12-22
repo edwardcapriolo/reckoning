@@ -1179,6 +1179,68 @@ void tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int
             bid, bid2, boffset, blimit, b2offset, b2limit, r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
 }
 
+typedef struct tensor2_conv1d_params {
+    uint32_t batch;
+    uint32_t input_channels;
+    uint32_t input_length;
+    uint32_t output_channels;
+    uint32_t output_length;
+    uint32_t kernel;
+    uint32_t stride;
+    int32_t padding;
+    uint32_t dilation;
+    uint32_t groups;
+    uint32_t reserved[6];
+} tensor2_conv1d_params;
+
+void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
+        int64_t weights, int64_t bias, int64_t result, int batch, int input_channels, int input_length,
+        int output_channels, int output_length, int kernel, int stride, int padding,
+        int dilation, int groups) {
+    if (scratch_id < 0 || shader < 0 || input == 0 || weights == 0 || result == 0
+            || batch <= 0 || input_channels <= 0 || input_length <= 0 || output_channels <= 0
+            || output_length <= 0 || kernel <= 0 || stride <= 0 || padding < 0
+            || dilation <= 0 || groups <= 0 || input_channels % groups != 0
+            || output_channels % groups != 0) {
+        return;
+    }
+    Scratch s = scratch_lookup[scratch_id];
+    tensor2_conv1d_params params = {
+            (uint32_t) batch, (uint32_t) input_channels, (uint32_t) input_length,
+            (uint32_t) output_channels, (uint32_t) output_length, (uint32_t) kernel,
+            (uint32_t) stride, padding, (uint32_t) dilation, (uint32_t) groups,
+            {(uint32_t) (bias != 0), 0, 0, 0, 0, 0}
+    };
+    wgpuQueueWriteBuffer(queue, s.params_buffer, 0, &params, sizeof(params));
+    WGPUBuffer bias_buffer = bias == 0 ? s.empty_buffer : (WGPUBuffer) bias;
+    WGPUBindGroupEntry entries[6] = {
+            {.binding = 0, .buffer = (WGPUBuffer) input, .offset = 0, .size = WGPU_WHOLE_SIZE},
+            {.binding = 1, .buffer = bias_buffer, .offset = 0, .size = WGPU_WHOLE_SIZE},
+            {.binding = 2, .buffer = (WGPUBuffer) weights, .offset = 0, .size = WGPU_WHOLE_SIZE},
+            {.binding = 3, .buffer = s.empty_buffer, .offset = 0, .size = WGPU_WHOLE_SIZE},
+            {.binding = 4, .buffer = (WGPUBuffer) result, .offset = 0, .size = WGPU_WHOLE_SIZE},
+            {.binding = 5, .buffer = s.params_buffer, .offset = 0, .size = sizeof(params)},
+    };
+    WGPUBindGroup bind_group = wgpuDeviceCreateBindGroup(device, &(WGPUBindGroupDescriptor){
+            .layout = bind_group_layout, .entryCount = 6, .entries = entries});
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &(WGPUCommandEncoderDescriptor){
+            .label = "tensor2_conv1d_command"});
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &(WGPUComputePassDescriptor){
+            .label = "tensor2_conv1d_pass"});
+    wgpuComputePassEncoderSetPipeline(pass, shader_pipeline_lookup[shader]);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, bind_group, 0, NULL);
+    wgpuComputePassEncoderDispatchWorkgroups(pass,
+            (output_length + 63) / 64, (output_channels + 63) / 64, batch);
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &(WGPUCommandBufferDescriptor){
+            .label = "tensor2_conv1d_command_buffer"});
+    wgpuQueueSubmit(queue, 1, &command);
+    wgpuCommandBufferRelease(command);
+    wgpuCommandEncoderRelease(encoder);
+    wgpuBindGroupRelease(bind_group);
+}
+
 void gpu_gemm_batch(int64_t scratch_id, int64_t shader, int batch_num, const void *a, const void *a2, int aoffset, int alimit, const int64_t *bid, const int64_t *bid2, int boffset, int blimit, float **r, int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc, int m1_optimized) {
     WGPUShaderModule shader_module = shader_lookup[shader];
     assert(shader_module);
