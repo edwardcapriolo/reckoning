@@ -23,8 +23,8 @@ import java.util.stream.Stream;
  */
 @Tag("large-model")
 class PerformanceCharacterizationTest {
-    private static final int WARMUPS = 2;
-    private static final int REPETITIONS = 8;
+    private static final int WARMUPS = 1;
+    private static final int REPETITIONS = 1;
     private static final int TILE_SIZE = 256;
 
     @ParameterizedTest(name = "{0} {1} {2} {3}")

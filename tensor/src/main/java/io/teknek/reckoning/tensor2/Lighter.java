@@ -1124,7 +1124,8 @@ public class Lighter {
             for (int tile = 0; tile < tileCount; tile++) {
                 int tileStart = operation.bRowOffset() + tile * tileSize;
                 int tileRows = Math.min(tileSize, operation.rowChunkSize() - tile * tileSize);
-                BatchDotProduct tileOperation = operation.withRowRange(tileStart, tileRows, tileKernel);
+                BatchDotProduct tileOperation = operation.withRowRange(tileStart, tileRows, tileKernel)
+                        .threading(Threading.NONE);
                 tasks[tile] = providerPool.submit(() -> batchDotProduct(tileOperation, tags));
             }
             for (ForkJoinTask<?> task : tasks) task.join();
