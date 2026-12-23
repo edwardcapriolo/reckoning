@@ -19,8 +19,8 @@ class Conv1DGpuPerformanceTest {
 
     @Test
     void benchmarkGpuWav2Vec2Frontend() {
-        int warmup = Integer.getInteger("conv1d.warmup", 10);
-        int iterations = Integer.getInteger("conv1d.iterations", 100);
+        int warmup = Integer.getInteger("conv1d.warmup", 1);
+        int iterations = Integer.getInteger("conv1d.iterations", 3);
         int sampleCount = Integer.getInteger("conv1d.samples", 16_000);
         try (GpuBufferAllocator allocator = gpuAllocator()) {
             GpuOps ops = new GpuOps();

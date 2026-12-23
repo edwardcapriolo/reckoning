@@ -46,7 +46,6 @@ typedef struct {
     WGPUPipelineLayout pipeline_layout;
     WGPUComputePipeline pipeline;
     WGPUBindGroupLayout layout;
-    WGPUBuffer params;
 } ScaleRuntime;
 
 typedef struct {
@@ -138,10 +137,33 @@ void work_done_callback(WGPUQueueWorkDoneStatus status, void *userdata1, void *u
     }
 }
 
+typedef struct {
+    bool complete;
+    bool success;
+} QueueWaitContext;
+
 static void scale_work_done_callback(WGPUQueueWorkDoneStatus status, void *userdata1, void *userdata2) {
-    UNUSED(status)
     UNUSED(userdata2)
-    *(bool *) userdata1 = true;
+    QueueWaitContext *context = (QueueWaitContext *) userdata1;
+    context->success = status == WGPUQueueWorkDoneStatus_Success;
+    context->complete = true;
+}
+
+extern WGPUInstance instance;
+extern WGPUQueue queue;
+
+static int wait_for_submitted_work(void) {
+    QueueWaitContext context = {false, false};
+    WGPUQueueWorkDoneCallbackInfo callback = {
+        .mode = WGPUCallbackMode_AllowSpontaneous,
+        .callback = scale_work_done_callback,
+        .userdata1 = &context
+    };
+    wgpuQueueOnSubmittedWorkDone(queue, callback);
+    while (!context.complete) {
+        wgpuInstanceProcessEvents(instance);
+    }
+    return context.success ? TENSOR2_GPU_OK : TENSOR2_GPU_EXECUTION_FAILED;
 }
 
 static void shader_compilation_callback(WGPUCompilationInfoRequestStatus status, struct WGPUCompilationInfo const* compilationInfo, void* userdata1, void* userdata2)
@@ -409,13 +431,7 @@ int64_t tensor2_register_scale_shader(const char *data, int size) {
             .entryPoint = { .data = "main", .length = 4 }
         }
     });
-    WGPUBuffer params = create_working_buffer(device, "scale_params", 16,
-            WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
-    if (pipeline == NULL || params == NULL) {
-        if (params != NULL) {
-            wgpuBufferDestroy(params);
-            wgpuBufferRelease(params);
-        }
+    if (pipeline == NULL) {
         if (pipeline != NULL) {
             wgpuComputePipelineRelease(pipeline);
         }
@@ -432,8 +448,6 @@ int64_t tensor2_register_scale_shader(const char *data, int size) {
     }
     ScaleRuntime *runtime = calloc(1, sizeof(ScaleRuntime));
     if (runtime == NULL) {
-        wgpuBufferDestroy(params);
-        wgpuBufferRelease(params);
         wgpuComputePipelineRelease(pipeline);
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuBindGroupLayoutRelease(layout);
@@ -444,7 +458,6 @@ int64_t tensor2_register_scale_shader(const char *data, int size) {
     runtime->pipeline_layout = pipelineLayout;
     runtime->pipeline = pipeline;
     runtime->layout = layout;
-    runtime->params = params;
     return (int64_t) runtime;
 }
 
@@ -453,8 +466,6 @@ void tensor2_free_scale_shader(int64_t id) {
     if (runtime == NULL) {
         return;
     }
-    wgpuBufferDestroy(runtime->params);
-    wgpuBufferRelease(runtime->params);
     wgpuComputePipelineRelease(runtime->pipeline);
     wgpuPipelineLayoutRelease(runtime->pipeline_layout);
     wgpuBindGroupLayoutRelease(runtime->layout);
@@ -462,12 +473,12 @@ void tensor2_free_scale_shader(int64_t id) {
     free(runtime);
 }
 
-void tensor2_gpu_scale_f32_device(int64_t id, int64_t tensor, float factor, int offset, int length,
+int tensor2_gpu_scale_f32_device(int64_t id, int64_t tensor, float factor, int offset, int length,
         int rows, int columns) {
     ScaleRuntime *runtime = (ScaleRuntime *) id;
     if (runtime == NULL || tensor == 0 || offset < 0 || length <= 0 || rows <= 0 || columns <= 0
             || offset > columns || length > columns - offset) {
-        return;
+        return TENSOR2_GPU_INVALID_ARGUMENT;
     }
     struct {
         float factor;
@@ -475,22 +486,43 @@ void tensor2_gpu_scale_f32_device(int64_t id, int64_t tensor, float factor, int 
         uint32_t length;
         uint32_t columns;
     } params = { factor, (uint32_t) offset, (uint32_t) length, (uint32_t) columns };
-    wgpuQueueWriteBuffer(queue, runtime->params, 0, &params, sizeof(params));
+    WGPUBuffer paramsBuffer = create_working_buffer(device, "scale_operation_params", 16,
+            WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    if (paramsBuffer == NULL) return TENSOR2_GPU_ALLOCATION_FAILED;
+    wgpuQueueWriteBuffer(queue, paramsBuffer, 0, &params, sizeof(params));
     WGPUBindGroupEntry bindings[2] = {
         { .binding = 0, .buffer = (WGPUBuffer) tensor, .offset = 0, .size = WGPU_WHOLE_SIZE },
-        { .binding = 1, .buffer = runtime->params, .offset = 0, .size = 16 }
+        { .binding = 1, .buffer = paramsBuffer, .offset = 0, .size = 16 }
     };
     WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device, &(WGPUBindGroupDescriptor){
         .layout = runtime->layout,
         .entryCount = 2,
         .entries = bindings
     });
+    if (bindGroup == NULL) {
+        wgpuBufferDestroy(paramsBuffer);
+        wgpuBufferRelease(paramsBuffer);
+        return TENSOR2_GPU_ENCODING_FAILED;
+    }
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &(const WGPUCommandEncoderDescriptor){
         .label = "scale_f32"
     });
+    if (encoder == NULL) {
+        wgpuBindGroupRelease(bindGroup);
+        wgpuBufferDestroy(paramsBuffer);
+        wgpuBufferRelease(paramsBuffer);
+        return TENSOR2_GPU_ENCODING_FAILED;
+    }
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &(const WGPUComputePassDescriptor){
         .label = "scale_f32_pass"
     });
+    if (pass == NULL) {
+        wgpuCommandEncoderRelease(encoder);
+        wgpuBindGroupRelease(bindGroup);
+        wgpuBufferDestroy(paramsBuffer);
+        wgpuBufferRelease(paramsBuffer);
+        return TENSOR2_GPU_ENCODING_FAILED;
+    }
     wgpuComputePassEncoderSetPipeline(pass, runtime->pipeline);
     wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, NULL);
     uint64_t elements = (uint64_t) rows * (uint64_t) length;
@@ -500,21 +532,22 @@ void tensor2_gpu_scale_f32_device(int64_t id, int64_t tensor, float factor, int 
     WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &(const WGPUCommandBufferDescriptor){
         .label = "scale_f32_command"
     });
-    wgpuQueueSubmit(queue, 1, &command);
-
-    bool complete = false;
-    WGPUQueueWorkDoneCallbackInfo callback = {
-        .mode = WGPUCallbackMode_AllowSpontaneous,
-        .callback = scale_work_done_callback,
-        .userdata1 = &complete
-    };
-    wgpuQueueOnSubmittedWorkDone(queue, callback);
-    while (!complete) {
-        wgpuInstanceProcessEvents(instance);
+    if (command == NULL) {
+        wgpuCommandEncoderRelease(encoder);
+        wgpuBindGroupRelease(bindGroup);
+        wgpuBufferDestroy(paramsBuffer);
+        wgpuBufferRelease(paramsBuffer);
+        return TENSOR2_GPU_ENCODING_FAILED;
     }
+    wgpuQueueSubmit(queue, 1, &command);
+    int status = wait_for_submitted_work();
+
     wgpuCommandBufferRelease(command);
     wgpuCommandEncoderRelease(encoder);
     wgpuBindGroupRelease(bindGroup);
+    wgpuBufferDestroy(paramsBuffer);
+    wgpuBufferRelease(paramsBuffer);
+    return status;
 }
 
 void on_error_scope(WGPUPopErrorScopeStatus status,  WGPUErrorType type,  struct WGPUStringView message,  void *userdata1, void *userdata2) {
@@ -1076,7 +1109,7 @@ void tensor2_gpu_batch_dot_f32_q4(int64_t scratch_id, int64_t shader, const void
             roffset, rlimit, m, n0, n, k, lda, ldb, ldc, 0);
 }
 
-static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int64_t aid, int64_t a2id,
+static int tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int64_t aid, int64_t a2id,
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t rid,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
@@ -1088,7 +1121,7 @@ static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int
             || b2offset < 0 || b2limit <= b2offset
             || b2offset % (int) sizeof(float) != 0 || b2limit % (int) sizeof(float) != 0
             || m <= 0 || n <= 0 || k <= 0 || lda <= 0 || ldb <= 0 || ldc <= 0) {
-        return;
+        return TENSOR2_GPU_INVALID_ARGUMENT;
     }
     Scratch s = scratch_lookup[scratch_id];
     size_t A_size = (size_t) (alimit - aoffset);
@@ -1100,7 +1133,7 @@ static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int
     size_t result_size = ((size_t) (m - 1) * (size_t) ldc + (size_t) n) * sizeof(float);
     if (A_size > MAX_SCRATCH_SIZE || A2_size > MAX_SCRATCH_SIZE || result_size > MAX_SCRATCH_SIZE
             || result_size > (size_t) rlimit || result_size == 0) {
-        return;
+        return TENSOR2_GPU_INVALID_ARGUMENT;
     }
 
     WGPUBuffer A = s.input_buffer;
@@ -1149,7 +1182,7 @@ static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int
                         > (size_t) rlimit) {
             wgpuBindGroupRelease(bindGroup);
             wgpuCommandEncoderRelease(encoder);
-            return;
+            return TENSOR2_GPU_INVALID_ARGUMENT;
         }
         size_t destination = (size_t) destination_elements * sizeof(float);
         wgpuCommandEncoderCopyBufferToBuffer(encoder, R, (size_t) row * (size_t) ldc * sizeof(float),
@@ -1158,24 +1191,26 @@ static void tensor2_gpu_batch_dot_device(int64_t scratch_id, int64_t shader, int
     WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &(const WGPUCommandBufferDescriptor){
             .label = "tensor2_device_command"});
     wgpuQueueSubmit(queue, 1, &command);
+    int status = wait_for_submitted_work();
     wgpuCommandBufferRelease(command);
     wgpuBindGroupRelease(bindGroup);
     wgpuCommandEncoderRelease(encoder);
+    return status;
 }
 
-void tensor2_gpu_batch_dot_i8_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
+int tensor2_gpu_batch_dot_i8_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
-    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
+    return tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
             bid, bid2, boffset, blimit, b2offset, b2limit, r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
 }
 
-void tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
+int tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc) {
-    tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
+    return tensor2_gpu_batch_dot_device(scratch_id, shader, a, a2, aoffset, alimit, a2offset, a2limit,
             bid, bid2, boffset, blimit, b2offset, b2limit, r, roffset, rlimit, m, n0, n, k, lda, ldb, ldc);
 }
 
@@ -1193,7 +1228,7 @@ typedef struct tensor2_conv1d_params {
     uint32_t reserved[6];
 } tensor2_conv1d_params;
 
-void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
+int tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
         int64_t weights, int64_t bias, int64_t result, int batch, int input_channels, int input_length,
         int output_channels, int output_length, int kernel, int stride, int padding,
         int dilation, int groups) {
@@ -1202,7 +1237,7 @@ void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t i
             || output_length <= 0 || kernel <= 0 || stride <= 0 || padding < 0
             || dilation <= 0 || groups <= 0 || input_channels % groups != 0
             || output_channels % groups != 0) {
-        return;
+        return TENSOR2_GPU_INVALID_ARGUMENT;
     }
     Scratch s = scratch_lookup[scratch_id];
     tensor2_conv1d_params params = {
@@ -1235,10 +1270,13 @@ void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t i
     wgpuComputePassEncoderRelease(pass);
     WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &(WGPUCommandBufferDescriptor){
             .label = "tensor2_conv1d_command_buffer"});
+
     wgpuQueueSubmit(queue, 1, &command);
+    int status = wait_for_submitted_work();
     wgpuCommandBufferRelease(command);
     wgpuCommandEncoderRelease(encoder);
     wgpuBindGroupRelease(bind_group);
+    return status;
 }
 
 void gpu_gemm_batch(int64_t scratch_id, int64_t shader, int batch_num, const void *a, const void *a2, int aoffset, int alimit, const int64_t *bid, const int64_t *bid2, int boffset, int blimit, float **r, int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc, int m1_optimized) {

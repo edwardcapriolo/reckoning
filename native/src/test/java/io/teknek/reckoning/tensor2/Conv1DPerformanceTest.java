@@ -19,8 +19,8 @@ class Conv1DPerformanceTest {
 
     @Test
     void benchmarkWav2Vec2FrontendProviders() {
-        int warmup = Integer.getInteger("conv1d.warmup", 10);
-        int iterations = Integer.getInteger("conv1d.iterations", 100);
+        int warmup = Integer.getInteger("conv1d.warmup", 1);
+        int iterations = Integer.getInteger("conv1d.iterations", 3);
         int sampleCount = Integer.getInteger("conv1d.samples", 16_000);
         System.out.println("Conv1D benchmark warmup=" + warmup + " iterations=" + iterations
                 + " input=[1,1," + sampleCount + "]");

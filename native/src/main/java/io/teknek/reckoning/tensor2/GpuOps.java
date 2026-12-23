@@ -1,6 +1,7 @@
 package io.teknek.reckoning.tensor2;
 
 import io.teknek.reckoning.DType;
+import io.teknek.reckoning.tensor.operations.gpunative.GpuOperationContext;
 import io.teknek.reckoning.tensor.operations.gpunative.NativeGPU;
 import io.teknek.reckoning.tensor.operations.gpunative.Tensor2GpuNative;
 import io.teknek.reckoning.tensor.operations.util.NativeLibraryManager;
@@ -57,12 +58,16 @@ public final class GpuOps implements TensorOps, AutoCloseable {
         synchronized (GpuOps.class) {
             try {
                 RuntimeState state = state();
-                Tensor2GpuNative.conv1dF32Device(state.scratchId, state.conv1dShaderId,
-                        input.deviceHandle(), weight.deviceHandle(), bias == null ? 0L : bias.deviceHandle(),
-                        output.deviceHandle(),
+                try (GpuOperationContext context = GpuOperationContext.create()) {
+                if (Tensor2GpuNative.conv1dF32Device(context.scratchId(), state.conv1dShaderId,
+                        input.deviceHandle(), weight.deviceHandle(),
+                        bias == null ? 0L : bias.deviceHandle(), output.deviceHandle(),
                         input.shape().dim(0), input.shape().dim(1), input.shape().dim(2),
                         weight.shape().dim(0), output.shape().dim(2), weight.shape().dim(2),
-                        operation.stride(), operation.padding(), operation.dilation(), operation.groups());
+                        operation.stride(), operation.padding(), operation.dilation(), operation.groups()) != 0) {
+                    throw new IllegalStateException("GPU Conv1D failed");
+                }
+                }
                 GPU_CALLS.incrementAndGet();
                 return Either.Right(null);
             } catch (LinkageError | RuntimeException e) {
@@ -95,6 +100,7 @@ public final class GpuOps implements TensorOps, AutoCloseable {
 
         synchronized (GpuOps.class) {
             RuntimeState state = state();
+            try (GpuOperationContext context = GpuOperationContext.create()) {
             int m = operation.result().shape().first();
             int n = operation.rowChunkSize();
             int aOffset = byteOffset(operation.a(), operation.aRowOffset(), operation.aColumnOffset());
@@ -117,27 +123,29 @@ public final class GpuOps implements TensorOps, AutoCloseable {
             int resultOffset = operation.result().shape().sparseColumnOffset()
                     - operation.b().shape().sparseRowOffset() - operation.resultRowOffset();
             int resultLimit = Math.toIntExact(operation.result().shape().size() * (long) DType.F32.size());
-            try {
-                if (operation.a().dType() == DType.I8) {
-                    Tensor2GpuNative.batchDotI8Q4Device(state.scratchId, state.i8ShaderId,
+            if (operation.a().dType() == DType.I8) {
+                if (Tensor2GpuNative.batchDotI8Q4Device(context.scratchId(), state.i8ShaderId,
                             operation.a().deviceHandle(), inputScale.deviceHandle(), aOffset, aLimit,
                             inputScaleOffset, inputScaleLimit,
                             operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
                             weightScaleOffset, weightScaleLimit,
-                            operation.result().deviceHandle(), resultOffset, resultLimit, m,
-                            operation.bRowOffset(), n, operation.columnLength(), operation.a().stride(),
-                            operation.b().stride(), operation.result().stride());
-                } else {
-                    Tensor2GpuNative.batchDotF32Q4Device(state.scratchId, state.f32ShaderId,
-                            operation.a().deviceHandle(), 0L, aOffset, aLimit,
-                            0, 0, operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
-                            weightScaleOffset, weightScaleLimit,
-                            operation.result().deviceHandle(), resultOffset, resultLimit, m,
-                            operation.bRowOffset(), n, operation.columnLength(),
-                            operation.a().stride(), operation.b().stride(), operation.result().stride());
+                             operation.result().deviceHandle(), resultOffset, resultLimit, m,
+                             operation.bRowOffset(), n, operation.columnLength(), operation.a().stride(),
+                              operation.b().stride(), operation.result().stride()) != 0) {
+                    throw new IllegalStateException("GPU batch-dot failed");
                 }
-                GPU_CALLS.incrementAndGet();
-                return Either.Right(null);
+            } else {
+                if (Tensor2GpuNative.batchDotF32Q4Device(context.scratchId(), state.f32ShaderId,
+                        operation.a().deviceHandle(), 0L, aOffset, aLimit, 0, 0,
+                        operation.b().deviceHandle(), weightScale.deviceHandle(), bOffset, bLimit,
+                        weightScaleOffset, weightScaleLimit, operation.result().deviceHandle(), resultOffset,
+                        resultLimit, m, operation.bRowOffset(), n, operation.columnLength(),
+                        operation.a().stride(), operation.b().stride(), operation.result().stride()) != 0) {
+                    throw new IllegalStateException("GPU batch-dot failed");
+                }
+            }
+            GPU_CALLS.incrementAndGet();
+            return Either.Right(null);
             } catch (LinkageError | RuntimeException e) {
                 return Either.Left(OpSupport.Unsupported);
             }
@@ -162,8 +170,10 @@ public final class GpuOps implements TensorOps, AutoCloseable {
         synchronized (GpuOps.class) {
             try {
                 RuntimeState state = state();
-                NativeGPU.tensor2_gpu_scale_f32_device(state.scaleShaderId, target.deviceHandle(), factor,
-                        offset, length, target.shape().first(), target.shape().last());
+                if (NativeGPU.tensor2_gpu_scale_f32_device(state.scaleShaderId, target.deviceHandle(), factor,
+                        offset, length, target.shape().first(), target.shape().last()) != 0) {
+                    throw new IllegalStateException("GPU scale failed");
+                }
                 GPU_CALLS.incrementAndGet();
                 return Either.Right(null);
             } catch (LinkageError | RuntimeException e) {
@@ -227,9 +237,9 @@ public final class GpuOps implements TensorOps, AutoCloseable {
                 long conv1dShader = registerShader("/conv1d_f32.wgsl");
                 long scaleShader = registerScaleShader("/scale_f32.wgsl");
                  long scratch = NativeGPU.register_scratch_buffers(PARAMS_SIZE, INPUT_SCRATCH_SIZE,
-                        RESULT_SCRATCH_SIZE);
-                if (scratch < 0) throw new IllegalStateException("GPU scratch allocation failed");
-                runtime = new RuntimeState(scratch, i8Shader, f32Shader, conv1dShader, scaleShader);
+                         RESULT_SCRATCH_SIZE);
+                 if (scratch < 0) throw new IllegalStateException("GPU scratch allocation failed");
+                 runtime = new RuntimeState(scratch, i8Shader, f32Shader, conv1dShader, scaleShader);
                 return runtime;
             } catch (Throwable t) {
                 unavailable = t;

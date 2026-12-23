@@ -3,6 +3,15 @@
 
 #include <stdint.h>
 
+typedef enum {
+    TENSOR2_GPU_OK = 0,
+    TENSOR2_GPU_INVALID_ARGUMENT = 1,
+    TENSOR2_GPU_ALLOCATION_FAILED = 2,
+    TENSOR2_GPU_ENCODING_FAILED = 3,
+    TENSOR2_GPU_SUBMISSION_FAILED = 4,
+    TENSOR2_GPU_EXECUTION_FAILED = 5
+} tensor2_gpu_status;
+
 //Returns the memory free on the GPU and the max group size
 void init_gpu(int64_t *results);
 
@@ -21,7 +30,7 @@ int download_gpu_buffer(int64_t id, void *destination, int size);
 
 int64_t tensor2_register_scale_shader(const char *data, int size);
 void tensor2_free_scale_shader(int64_t id);
-void tensor2_gpu_scale_f32_device(int64_t shader, int64_t tensor, float factor, int offset, int length,
+int tensor2_gpu_scale_f32_device(int64_t shader, int64_t tensor, float factor, int offset, int length,
         int rows, int columns);
 
 int64_t register_scratch_buffers(int params_size, int input_size, int result_size);
@@ -41,15 +50,15 @@ void tensor2_gpu_batch_dot_i8_q4(int64_t scratch_id, int64_t shader, const void 
 void tensor2_gpu_batch_dot_f32_q4(int64_t scratch_id, int64_t shader, const void *a, int aoffset, int alimit,
         int64_t bid, int64_t bid2, int boffset, int blimit, float *r, int roffset, int rlimit,
         int m, int n0, int n, int k, int lda, int ldb, int ldc);
-void tensor2_gpu_batch_dot_i8_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
+int tensor2_gpu_batch_dot_i8_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc);
-void tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
+int tensor2_gpu_batch_dot_f32_q4_device(int64_t scratch_id, int64_t shader, int64_t a, int64_t a2,
         int aoffset, int alimit, int a2offset, int a2limit, int64_t bid, int64_t bid2,
         int boffset, int blimit, int b2offset, int b2limit, int64_t r,
         int roffset, int rlimit, int m, int n0, int n, int k, int lda, int ldb, int ldc);
-void tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
+int tensor2_gpu_conv1d_f32_device(int64_t scratch_id, int64_t shader, int64_t input,
         int64_t weights, int64_t bias, int64_t result, int batch, int input_channels, int input_length,
         int output_channels, int output_length, int kernel, int stride, int padding,
         int dilation, int groups);

@@ -10,7 +10,8 @@ public final class Tensor2GpuNative {
     private Tensor2GpuNative() {
     }
 
-    private static final FunctionDescriptor CONV1D_F32_DEVICE = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor CONV1D_F32_DEVICE = FunctionDescriptor.of(
+            NativeGPU.C_INT,
             NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG,
             NativeGPU.C_LONG,
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
@@ -18,11 +19,11 @@ public final class Tensor2GpuNative {
     private static final MethodHandle CONV1D_F32_DEVICE_HANDLE = Linker.nativeLinker().downcallHandle(
             NativeGPU.findOrThrow("tensor2_gpu_conv1d_f32_device"), CONV1D_F32_DEVICE);
 
-    public static void conv1dF32Device(long scratchId, long shaderId, long input, long weights, long bias, long result,
+    public static int conv1dF32Device(long scratchId, long shaderId, long input, long weights, long bias, long result,
             int batch, int inputChannels, int inputLength, int outputChannels, int outputLength,
             int kernel, int stride, int padding, int dilation, int groups) {
         try {
-            CONV1D_F32_DEVICE_HANDLE.invokeExact(scratchId, shaderId, input, weights, bias, result, batch,
+            return (int) CONV1D_F32_DEVICE_HANDLE.invokeExact(scratchId, shaderId, input, weights, bias, result, batch,
                     inputChannels, inputLength, outputChannels, outputLength, kernel, stride, padding,
                     dilation, groups);
         } catch (Throwable e) {
@@ -45,7 +46,8 @@ public final class Tensor2GpuNative {
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT);
     private static final MethodHandle F32_BATCH_DOT_HANDLE = Linker.nativeLinker().downcallHandle(
             NativeGPU.findOrThrow("tensor2_gpu_batch_dot_f32_q4"), F32_BATCH_DOT);
-    private static final FunctionDescriptor DEVICE_BATCH_DOT = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor DEVICE_BATCH_DOT = FunctionDescriptor.of(
+            NativeGPU.C_INT,
             NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_LONG,
             NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT, NativeGPU.C_INT,
             NativeGPU.C_LONG, NativeGPU.C_LONG,
@@ -86,38 +88,38 @@ public final class Tensor2GpuNative {
         }
     }
 
-    public static void batchDotI8Q4Device(long scratchId, long shaderId, long input, long inputScales,
+    public static int batchDotI8Q4Device(long scratchId, long shaderId, long input, long inputScales,
             int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
             long weights, long weightScales, int weightOffset, int weightLimit,
             int weightScaleOffset, int weightScaleLimit, long result, int resultOffset, int resultLimit,
             int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
-        invokeDevice(DEVICE_I8_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+        return invokeDevice(DEVICE_I8_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
                 inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
                 weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                 weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
     }
 
-    public static void batchDotF32Q4Device(long scratchId, long shaderId, long input, long inputScales,
+    public static int batchDotF32Q4Device(long scratchId, long shaderId, long input, long inputScales,
             int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
             long weights, long weightScales, int weightOffset, int weightLimit,
             int weightScaleOffset, int weightScaleLimit, long result, int resultOffset, int resultLimit,
             int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
-        invokeDevice(DEVICE_F32_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+        return invokeDevice(DEVICE_F32_HANDLE, scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
                 inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
                 weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                 weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
     }
 
-    private static void invokeDevice(MethodHandle handle, long scratchId, long shaderId, long input, long inputScales,
+    private static int invokeDevice(MethodHandle handle, long scratchId, long shaderId, long input, long inputScales,
             int inputOffset, int inputLimit, int inputScaleOffset, int inputScaleLimit,
             long weights, long weightScales, int weightOffset, int weightLimit,
             int weightScaleOffset, int weightScaleLimit,
             long result, int resultOffset, int resultLimit, int resultRows, int weightRowOffset, int weightRows,
             int columns, int inputStride, int weightStride, int resultStride) {
         try {
-            handle.invokeExact(scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
+            return (int) handle.invokeExact(scratchId, shaderId, input, inputScales, inputOffset, inputLimit,
                     inputScaleOffset, inputScaleLimit, weights, weightScales, weightOffset, weightLimit,
                     weightScaleOffset, weightScaleLimit, result, resultOffset, resultLimit, resultRows,
                     weightRowOffset, weightRows, columns, inputStride, weightStride, resultStride);
