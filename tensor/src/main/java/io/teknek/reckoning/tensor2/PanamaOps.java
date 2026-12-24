@@ -409,9 +409,6 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         }
         int columns = output.shape().last();
         int outer = Math.toIntExact(output.shape().size() / columns);
-        int[] outputCoordinates = new int[rank];
-        int[] leftCoordinates = new int[left.dims()];
-        int[] rightCoordinates = new int[right.dims()];
         int[] leftStrides = broadcastStrides(left, output);
         int[] rightStrides = broadcastStrides(right, output);
         if ((leftStrides[rank - 1] != 0 && leftStrides[rank - 1] != 1)
@@ -423,15 +420,16 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         MemorySegment rightMemory = right.memorySegment();
         MemorySegment outputMemory = output.memorySegment();
         int upper = F32_SPECIES.loopBound(columns);
+        boolean leftScalar = leftStrides[rank - 1] == 0;
+        boolean rightScalar = rightStrides[rank - 1] == 0;
+        // Start at each view's origin. Only the outer dimensions advance between SIMD rows.
+        int[] row = new int[rank - 1];
+        long leftBase = left.storageElementOffset(new int[left.dims()]);
+        long rightBase = right.storageElementOffset(new int[right.dims()]);
         for (int outerIndex = 0; outerIndex < outer; outerIndex++) {
-            outputCoordinates = TensorLayouts.coordinates(output.shape(), outerIndex * columns);
-            int leftBase = broadcastBase(left, leftCoordinates, outputCoordinates, leftStrides);
-            int rightBase = broadcastBase(right, rightCoordinates, outputCoordinates, rightStrides);
             long outputAddress = output.memorySegmentOffset(outerIndex * columns);
-            long leftAddress = (long) leftBase * Float.BYTES;
-            long rightAddress = (long) rightBase * Float.BYTES;
-            boolean leftScalar = leftStrides[rank - 1] == 0;
-            boolean rightScalar = rightStrides[rank - 1] == 0;
+            long leftAddress = leftBase * Float.BYTES;
+            long rightAddress = rightBase * Float.BYTES;
             for (int column = 0; column < upper; column += F32_SPECIES.length()) {
                 FloatVector leftValues = leftScalar
                         ? FloatVector.broadcast(F32_SPECIES,
@@ -461,6 +459,17 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                 leftValues.mul(rightValues).intoMemorySegment(outputMemory,
                         outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
             }
+            // A broadcast axis has stride zero. On wrap, rewind its contribution and carry.
+            for (int axis = row.length - 1; axis >= 0; axis--) {
+                if (++row[axis] < output.shape().dim(axis)) {
+                    leftBase += leftStrides[axis];
+                    rightBase += rightStrides[axis];
+                    break;
+                }
+                leftBase -= (long) (row[axis] - 1) * leftStrides[axis];
+                rightBase -= (long) (row[axis] - 1) * rightStrides[axis];
+                row[axis] = 0;
+            }
         }
         return Either.Right(null);
     }
@@ -485,17 +494,6 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
             }
         }
         return result;
-    }
-
-    private static int broadcastBase(TensorRef input, int[] inputCoordinates, int[] outputCoordinates,
-            int[] broadcastStrides) {
-        int offset = outputCoordinates.length - input.dims();
-        for (int dimension = 0; dimension < input.dims(); dimension++) {
-            int outputDimension = offset + dimension;
-            inputCoordinates[dimension] = broadcastStrides[outputDimension] == 0
-                    ? 0 : outputCoordinates[outputDimension];
-        }
-        return input.storageElementOffset(inputCoordinates);
     }
 
     @Override
