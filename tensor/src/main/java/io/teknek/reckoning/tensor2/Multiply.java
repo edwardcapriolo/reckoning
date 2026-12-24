@@ -12,6 +12,7 @@ public final class Multiply {
     private final TensorRef left;
     private final TensorRef right;
     private TensorRef output;
+    private BroadcastMultiplyStrategy strategy = BroadcastMultiplyStrategy.OFFSET;
 
     public Multiply(TensorRef left, TensorRef right) {
         this.left = Objects.requireNonNull(left, "left");
@@ -23,6 +24,8 @@ public final class Multiply {
     public TensorRef output() { return output; }
 
     void output(TensorRef output) { this.output = output; }
+    BroadcastMultiplyStrategy strategy() { return strategy; }
+    void strategy(BroadcastMultiplyStrategy strategy) { this.strategy = strategy; }
 
     public int[] outputShape() {
         int rank = Math.max(left.dims(), right.dims());

@@ -30,6 +30,7 @@ public class Lighter {
 
 
     private final Allocator allocator = new Allocator();
+    private final BroadcastMultiplyTuner broadcastMultiplyTuner;
     private final MetricRegistry metricRegistry;
     private final ForkJoinPool providerPool;
     //something like this must be initialized  so later we can pick the right one
@@ -83,6 +84,7 @@ public class Lighter {
     public Lighter(MetricRegistry metricRegistry, ForkJoinPool providerPool,
             Map<TensorProviderKind, TensorOps> tensorOperations){
         this.metricRegistry = metricRegistry;
+        this.broadcastMultiplyTuner = new BroadcastMultiplyTuner(metricRegistry);
         this.providerPool = java.util.Objects.requireNonNull(providerPool, "providerPool");
         tensorOperations.forEach(this::putTensorOperations);
     }
@@ -857,6 +859,23 @@ public class Lighter {
                 Map<String, String> metricTags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
                 Timer timer = metricRegistry.timer(new MetricName("tensor2.multiply.time", metricTags));
                 long startNanos = System.nanoTime();
+                if (entry.getKey() == TensorProviderKind.PANAMA) {
+                    String plan = BroadcastMultiplyTuner.plan(operation);
+                    operation.strategy(broadcastMultiplyTuner.choose(plan));
+                    try {
+                        if (entry.getValue().multiply(operation).isRight()) {
+                            long elapsed = System.nanoTime() - startNanos;
+                            broadcastMultiplyTuner.observe(plan, operation.strategy(), elapsed);
+                            timer.update(elapsed, TimeUnit.NANOSECONDS);
+                            Tensor2TimingCsv.record(operation, entry.getKey(), elapsed);
+                            return output;
+                        }
+                    } catch (RuntimeException | Error error) {
+                        broadcastMultiplyTuner.observe(plan, operation.strategy(), Long.MAX_VALUE);
+                        throw error;
+                    }
+                    continue;
+                }
                 if (entry.getValue().multiply(operation).isRight()) {
                     long elapsedNanos = System.nanoTime() - startNanos;
                     timer.update(elapsedNanos, TimeUnit.NANOSECONDS);

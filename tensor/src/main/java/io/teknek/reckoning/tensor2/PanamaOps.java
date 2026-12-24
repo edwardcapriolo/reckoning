@@ -401,6 +401,10 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
             return Either.Left(OpSupport.Unsupported);
         }
 
+        if (operation.strategy() == BroadcastMultiplyStrategy.COORDINATE) {
+            return multiplyCoordinate(operation);
+        }
+
         int rank = output.dims();
         if (rank == 0) {
             output.set(left.get() * right.get());
@@ -427,6 +431,54 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         return Either.Right(null);
     }
 
+    /**
+     * Reference-compatible traversal: computes broadcast coordinates for each
+     * output row. The DIT tuner retains this path for shapes where offset
+     * carry bookkeeping is slower.
+     */
+    private Either<OpSupport, Void> multiplyCoordinate(Multiply operation) {
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        int rank = output.dims();
+        if (rank == 0) {
+            output.set(left.get() * right.get());
+            return Either.Right(null);
+        }
+        int columns = output.shape().last();
+        int outer = Math.toIntExact(output.shape().size() / columns);
+        int[] outputCoordinates = new int[rank];
+        int[] leftCoordinates = new int[left.dims()];
+        int[] rightCoordinates = new int[right.dims()];
+        int[] leftStrides = broadcastStrides(left, output);
+        int[] rightStrides = broadcastStrides(right, output);
+        MemorySegment leftMemory = left.memorySegment();
+        MemorySegment rightMemory = right.memorySegment();
+        MemorySegment outputMemory = output.memorySegment();
+        for (int outerIndex = 0; outerIndex < outer; outerIndex++) {
+            outputCoordinates = TensorLayouts.coordinates(output.shape(), outerIndex * columns);
+            int leftBase = broadcastBaseCoordinate(left, leftCoordinates, outputCoordinates, leftStrides);
+            int rightBase = broadcastBaseCoordinate(right, rightCoordinates, outputCoordinates, rightStrides);
+            long outputAddress = output.memorySegmentOffset(outerIndex * columns);
+            long leftAddress = (long) leftBase * Float.BYTES;
+            long rightAddress = (long) rightBase * Float.BYTES;
+            multiplyRowF32(leftMemory, rightMemory, outputMemory, leftAddress, rightAddress,
+                    outputAddress, columns, leftStrides[rank - 1] == 0, rightStrides[rank - 1] == 0);
+        }
+        return Either.Right(null);
+    }
+
+    private static int broadcastBaseCoordinate(TensorRef input, int[] inputCoordinates,
+            int[] outputCoordinates, int[] broadcastStrides) {
+        int offset = outputCoordinates.length - input.dims();
+        for (int dimension = 0; dimension < input.dims(); dimension++) {
+            int outputDimension = offset + dimension;
+            inputCoordinates[dimension] = broadcastStrides[outputDimension] == 0
+                    ? 0 : outputCoordinates[outputDimension];
+        }
+        return input.storageElementOffset(inputCoordinates);
+    }
+
     private void multiplyRange(TensorRef left, TensorRef right, TensorRef output, MultiplyPlan plan,
             int startOuter, int endOuter) {
         MemorySegment leftMemory = left.memorySegment();
@@ -447,39 +499,14 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         long[] bases = {leftBase, rightBase, outputBase};
 
         int inner = plan.sizes()[0];
-        int width = F32_SPECIES.length();
-        int doubleUpper = inner - inner % (2 * width);
-        int upper = F32_SPECIES.loopBound(inner);
-        for (int outer = startOuter; outer < endOuter; outer++) {
+            for (int outer = startOuter; outer < endOuter; outer++) {
             long leftAddress = bases[0] * Float.BYTES;
             long rightAddress = bases[1] * Float.BYTES;
             long outputAddress = bases[2] * Float.BYTES;
             boolean leftScalar = plan.innerStrideLeft() == 0;
             boolean rightScalar = plan.innerStrideRight() == 0;
-            int column = 0;
-            for (; column < doubleUpper; column += 2 * width) {
-                FloatVector left0 = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
-                FloatVector right0 = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
-                FloatVector left1 = loadMultiplyVector(leftMemory, leftAddress, column + width, leftScalar);
-                FloatVector right1 = loadMultiplyVector(rightMemory, rightAddress, column + width, rightScalar);
-                left0.mul(right0).intoMemorySegment(outputMemory,
-                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
-                left1.mul(right1).intoMemorySegment(outputMemory,
-                        outputAddress + (long) (column + width) * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
-            }
-            for (; column < upper; column += width) {
-                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
-                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
-                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
-                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
-            }
-            if (upper < inner) {
-                VectorMask<Float> mask = F32_SPECIES.indexInRange(upper, inner);
-                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, upper, leftScalar, mask);
-                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, upper, rightScalar, mask);
-                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
-                        outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
-            }
+            multiplyRowF32(leftMemory, rightMemory, outputMemory, leftAddress, rightAddress,
+                    outputAddress, inner, leftScalar, rightScalar);
             if (outer + 1 < endOuter) {
                 for (int dimension = 0; dimension < counters.length; dimension++) {
                     counters[dimension]++;
@@ -498,6 +525,39 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                             * plan.outputStrides()[dimension + 1];
                 }
             }
+        }
+    }
+
+    /** Shared vector/tail kernel used by both broadcast traversal strategies. */
+    private static void multiplyRowF32(MemorySegment leftMemory, MemorySegment rightMemory,
+            MemorySegment outputMemory, long leftAddress, long rightAddress, long outputAddress,
+            int columns, boolean leftScalar, boolean rightScalar) {
+        int width = F32_SPECIES.length();
+        int doubleUpper = columns - columns % (2 * width);
+        int upper = F32_SPECIES.loopBound(columns);
+        int column = 0;
+        for (; column < doubleUpper; column += 2 * width) {
+            loadMultiplyVector(leftMemory, leftAddress, column, leftScalar)
+                    .mul(loadMultiplyVector(rightMemory, rightAddress, column, rightScalar))
+                    .intoMemorySegment(outputMemory, outputAddress + (long) column * Float.BYTES,
+                            ByteOrder.LITTLE_ENDIAN);
+            loadMultiplyVector(leftMemory, leftAddress, column + width, leftScalar)
+                    .mul(loadMultiplyVector(rightMemory, rightAddress, column + width, rightScalar))
+                    .intoMemorySegment(outputMemory, outputAddress + (long) (column + width) * Float.BYTES,
+                            ByteOrder.LITTLE_ENDIAN);
+        }
+        for (; column < upper; column += width) {
+            loadMultiplyVector(leftMemory, leftAddress, column, leftScalar)
+                    .mul(loadMultiplyVector(rightMemory, rightAddress, column, rightScalar))
+                    .intoMemorySegment(outputMemory, outputAddress + (long) column * Float.BYTES,
+                            ByteOrder.LITTLE_ENDIAN);
+        }
+        if (upper < columns) {
+            VectorMask<Float> mask = F32_SPECIES.indexInRange(upper, columns);
+            loadMultiplyVector(leftMemory, leftAddress, upper, leftScalar, mask)
+                    .mul(loadMultiplyVector(rightMemory, rightAddress, upper, rightScalar, mask))
+                    .intoMemorySegment(outputMemory, outputAddress + (long) upper * Float.BYTES,
+                            ByteOrder.LITTLE_ENDIAN, mask);
         }
     }
 
