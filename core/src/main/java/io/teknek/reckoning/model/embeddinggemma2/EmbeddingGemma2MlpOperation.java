@@ -52,14 +52,12 @@ public final class EmbeddingGemma2MlpOperation {
                 || downWeight.shape().first() != hiddenSize || downWeight.shape().last() != intermediateSize) {
             throw new IllegalArgumentException("Invalid EmbeddingGemma 2 MLP tensor shapes");
         }
-        try (TensorRef gate = lighter.allocate(DType.F32, TensorShape.of(input.shape().first(), intermediateSize));
-             TensorRef up = lighter.allocate(DType.F32, TensorShape.of(input.shape().first(), intermediateSize))) {
+        try (TensorRef gate = lighter.allocate(input.dType(), TensorShape.of(input.shape().first(), intermediateSize));
+             TensorRef up = lighter.allocate(input.dType(), TensorShape.of(input.shape().first(), intermediateSize))) {
             GemmDit.dotProductRows(lighter, tuner, "embeddinggemma2.mlp.gate", gate, input, gateWeight,
                     0, 0, hiddenSize, 0, intermediateSize, 0);
             GemmDit.dotProductRows(lighter, tuner, "embeddinggemma2.mlp.up", up, input, upWeight,
                     0, 0, hiddenSize, 0, intermediateSize, 0);
-            roundBoundary(gate, lighter);
-            roundBoundary(up, lighter);
             for (int row = 0; row < gate.shape().first(); row++) {
                 for (int column = 0; column < intermediateSize; column++) {
                     float activated = ActivationFunction.eval(ActivationFunction.Type.GELU_PYTORCH_TANH,
@@ -67,18 +65,8 @@ public final class EmbeddingGemma2MlpOperation {
                     gate.set(activated * up.get(row, column), row, column);
                 }
             }
-            roundBoundary(gate, lighter);
             GemmDit.dotProductRows(lighter, tuner, "embeddinggemma2.mlp.down", output, gate, downWeight,
                     0, 0, intermediateSize, 0, hiddenSize, 0);
-            roundBoundary(output, lighter);
-        }
-    }
-
-    private void roundBoundary(TensorRef target, Lighter lighter) {
-        if (!roundBf16) return;
-        try (TensorRef bf16 = lighter.reshape(target, DType.BF16,
-                io.teknek.reckoning.tensor2.Threading.PROVIDER)) {
-            lighter.reshape(bf16, target, io.teknek.reckoning.tensor2.Threading.PROVIDER);
         }
     }
 }

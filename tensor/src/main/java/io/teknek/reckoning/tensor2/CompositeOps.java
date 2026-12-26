@@ -8,6 +8,8 @@ import io.teknek.reckoning.DType;
 import io.teknek.reckoning.math.ActivationFunction;
 import net.jafama.FastMath;
 import jdk.incubator.vector.FloatVector;
+import jdk.incubator.vector.IntVector;
+import jdk.incubator.vector.ShortVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorSpecies;
@@ -23,6 +25,11 @@ import java.util.stream.IntStream;
 
 public final class CompositeOps {
     private static final VectorSpecies<Float> F32_SPECIES = FloatVector.SPECIES_PREFERRED;
+    private static final VectorSpecies<Float> F32_BF16_SPECIES = FloatVector.SPECIES_256;
+    private static final VectorSpecies<Short> BF16_SPECIES = ShortVector.SPECIES_128;
+    private static final IntVector BF16_BYTE_SHIFT = IntVector.broadcast(IntVector.SPECIES_256, 16);
+    private static final IntVector BF16_ROUND_BIAS = IntVector.broadcast(IntVector.SPECIES_256, 0x7fff);
+    private static final IntVector BF16_ROUND_LSB_MASK = IntVector.broadcast(IntVector.SPECIES_256, 1);
     public static final String TENSOR_TYPE = Lighter.TENSOR_TYPE;
     public static final String LENGTH = Lighter.LENGTH;
 
@@ -443,15 +450,19 @@ public final class CompositeOps {
     /** Applies F32 RMSNorm using vectorized row reductions and optional scaling. */
     public void rmsNorm(TensorRef output, TensorRef input, TensorRef weights, float epsilon,
             float weightAdjustment) {
-        Preconditions.checkArgument(output.dType() == io.teknek.reckoning.DType.F32
-                        && input.dType() == io.teknek.reckoning.DType.F32
-                        && (weights == null || weights.dType() == io.teknek.reckoning.DType.F32),
-                "F32 RMSNorm requires F32 tensors");
+        Preconditions.checkArgument(output.dType() == input.dType()
+                        && (input.dType() == DType.F32 || input.dType() == DType.BF16)
+                        && (weights == null || weights.dType() == DType.F32),
+                "RMSNorm requires matching F32/BF16 input and output tensors and F32 weights");
         Preconditions.checkArgument(output.shape().equals(input.shape()), "RMSNorm output shape must match input");
         if (weights != null) {
             Preconditions.checkArgument(weights.dims() == 2 && weights.shape().first() == 1
                             && weights.shape().last() >= input.shape().last(),
                     "RMSNorm weights must be [1, inputWidth]");
+        }
+        if (input.dType() == DType.BF16) {
+            rmsNormBf16(output, input, weights, epsilon, weightAdjustment);
+            return;
         }
         int rows = input.shape().first();
         int columns = input.shape().last();
@@ -508,6 +519,65 @@ public final class CompositeOps {
         }
     }
 
+    private void rmsNormBf16(TensorRef output, TensorRef input, TensorRef weights, float epsilon,
+            float weightAdjustment) {
+        MemorySegment inputMemory = input.memorySegment();
+        MemorySegment outputMemory = output.memorySegment();
+        MemorySegment weightMemory = weights == null ? null : weights.memorySegment();
+        int rows = input.shape().first();
+        int columns = input.shape().last();
+        int upper = F32_BF16_SPECIES.loopBound(columns);
+        for (int row = 0; row < rows; row++) {
+            long inputBase = input.memorySegmentOffset(input.shape().getOffset(row, 0));
+            long outputBase = output.memorySegmentOffset(output.shape().getOffset(row, 0));
+            FloatVector sum = FloatVector.zero(F32_BF16_SPECIES);
+            for (int column = 0; column < upper; column += F32_BF16_SPECIES.length()) {
+                FloatVector values = bf16Vector(inputMemory, inputBase + (long) column * Short.BYTES);
+                sum = values.fma(values, sum);
+            }
+            float sumSquares = sum.reduceLanes(VectorOperators.ADD);
+            for (int column = upper; column < columns; column++) {
+                float value = input.get(row, column);
+                sumSquares += value * value;
+            }
+            float inverseRms = (float) (1.0 / StrictMath.sqrt(sumSquares / columns + epsilon));
+            FloatVector inverse = FloatVector.broadcast(F32_BF16_SPECIES, inverseRms);
+            FloatVector adjustment = FloatVector.broadcast(F32_BF16_SPECIES, weightAdjustment);
+            for (int column = 0; column < upper; column += F32_BF16_SPECIES.length()) {
+                long inputAddress = inputBase + (long) column * Short.BYTES;
+                FloatVector values = bf16Vector(inputMemory, inputAddress).mul(inverse);
+                if (weights != null) {
+                    values = values.mul(FloatVector.fromMemorySegment(F32_BF16_SPECIES, weightMemory,
+                            weights.memorySegmentOffset(weights.shape().getOffset(0, column)), ByteOrder.LITTLE_ENDIAN)
+                            .add(adjustment));
+                }
+                storeBf16Vector(outputMemory, outputBase + (long) column * Short.BYTES, values);
+            }
+            for (int column = upper; column < columns; column++) {
+                float value = input.get(row, column) * inverseRms;
+                if (weights != null) value *= weights.get(0, column) + weightAdjustment;
+                output.set(value, row, column);
+            }
+        }
+    }
+
+    private static FloatVector bf16Vector(MemorySegment memory, long address) {
+        return ShortVector.fromMemorySegment(BF16_SPECIES, memory, address, ByteOrder.LITTLE_ENDIAN)
+                .convertShape(VectorOperators.S2I, IntVector.SPECIES_256, 0)
+                .lanewise(VectorOperators.AND, 0xffff)
+                .lanewise(VectorOperators.LSHL, BF16_BYTE_SHIFT)
+                .reinterpretAsFloats();
+    }
+
+    private static void storeBf16Vector(MemorySegment memory, long address, FloatVector values) {
+        IntVector bits = values.reinterpretAsInts();
+        ShortVector encoded = (ShortVector) bits.add(BF16_ROUND_BIAS)
+                .add(bits.lanewise(VectorOperators.LSHR, 16).lanewise(VectorOperators.AND, BF16_ROUND_LSB_MASK))
+                .lanewise(VectorOperators.LSHR, 16)
+                .convertShape(VectorOperators.I2S, BF16_SPECIES, 0);
+        encoded.intoMemorySegment(memory, address, ByteOrder.LITTLE_ENDIAN);
+    }
+
     /** Applies independent in-place RMSNorm groups across each row, matching Q/K head RMSNorm semantics. */
     public void groupedRmsNormInPlace(TensorRef target, int groups, int groupSize, float epsilon,
             TensorRef weights) {
@@ -515,6 +585,10 @@ public final class CompositeOps {
         if (target.dType() == io.teknek.reckoning.DType.F32
                 && (weights == null || weights.dType() == io.teknek.reckoning.DType.F32)) {
             groupedRmsNormF32InPlace(target, groups, groupSize, epsilon, weights);
+            return;
+        }
+        if (target.dType() == DType.BF16 && (weights == null || weights.dType() == DType.F32)) {
+            groupedRmsNormBf16InPlace(target, groups, groupSize, epsilon, weights);
             return;
         }
         groupedRmsNormScalarInPlace(target, groups, groupSize, epsilon, weights);
@@ -561,6 +635,46 @@ public final class CompositeOps {
                         value *= weights.get(0, i);
                     }
                     targetMemory.set(java.lang.foreign.ValueLayout.JAVA_FLOAT, address, value);
+                }
+            }
+        }
+    }
+
+    private void groupedRmsNormBf16InPlace(TensorRef target, int groups, int groupSize, float epsilon,
+            TensorRef weights) {
+        MemorySegment targetMemory = target.memorySegment();
+        MemorySegment weightMemory = weights == null ? null : weights.memorySegment();
+        int rows = target.shape().first();
+        int upper = F32_BF16_SPECIES.loopBound(groupSize);
+        for (int row = 0; row < rows; row++) {
+            for (int group = 0; group < groups; group++) {
+                int offset = group * groupSize;
+                long base = target.memorySegmentOffset(target.shape().getOffset(row, offset));
+                FloatVector sum = FloatVector.zero(F32_BF16_SPECIES);
+                for (int i = 0; i < upper; i += F32_BF16_SPECIES.length()) {
+                    FloatVector values = bf16Vector(targetMemory, base + (long) i * Short.BYTES);
+                    sum = values.fma(values, sum);
+                }
+                float sumSquares = sum.reduceLanes(VectorOperators.ADD);
+                for (int i = upper; i < groupSize; i++) {
+                    float value = target.get(row, offset + i);
+                    sumSquares += value * value;
+                }
+                float inverseRms = (float) (1.0 / StrictMath.sqrt(sumSquares / groupSize + epsilon));
+                FloatVector inverse = FloatVector.broadcast(F32_BF16_SPECIES, inverseRms);
+                for (int i = 0; i < upper; i += F32_BF16_SPECIES.length()) {
+                    long address = base + (long) i * Short.BYTES;
+                    FloatVector values = bf16Vector(targetMemory, address).mul(inverse);
+                    if (weights != null) {
+                        values = values.mul(FloatVector.fromMemorySegment(F32_BF16_SPECIES, weightMemory,
+                                weights.memorySegmentOffset(weights.shape().getOffset(0, i)), ByteOrder.LITTLE_ENDIAN));
+                    }
+                    storeBf16Vector(targetMemory, address, values);
+                }
+                for (int i = upper; i < groupSize; i++) {
+                    float value = target.get(row, offset + i) * inverseRms;
+                    if (weights != null) value *= weights.get(0, i);
+                    target.set(value, row, offset + i);
                 }
             }
         }
@@ -635,10 +749,14 @@ public final class CompositeOps {
 
     /** Applies legacy residual semantics: {@code target = multiplier * target + residual}. */
     public void addResidual(TensorRef target, TensorRef residual, float multiplier) {
-        Preconditions.checkArgument(target.dType() == io.teknek.reckoning.DType.F32
-                        && residual.dType() == io.teknek.reckoning.DType.F32,
-                "F32 residuals require F32 tensors");
+        Preconditions.checkArgument(target.dType() == residual.dType()
+                        && (target.dType() == DType.F32 || target.dType() == DType.BF16),
+                "Residuals require matching F32 or BF16 tensors");
         Preconditions.checkArgument(target.shape().equals(residual.shape()), "Residual shapes must match");
+        if (target.dType() == DType.BF16) {
+            addResidualBf16(target, residual, multiplier);
+            return;
+        }
         MemorySegment targetMemory = target.memorySegment();
         MemorySegment residualMemory = residual.memorySegment();
         int rows = target.shape().first();
@@ -668,6 +786,29 @@ public final class CompositeOps {
                         ByteOrder.LITTLE_ENDIAN, mask);
                 values.mul(factor).add(additions).intoMemorySegment(targetMemory, targetAddress,
                         ByteOrder.LITTLE_ENDIAN, mask);
+            }
+        }
+    }
+
+    private void addResidualBf16(TensorRef target, TensorRef residual, float multiplier) {
+        MemorySegment targetMemory = target.memorySegment();
+        MemorySegment residualMemory = residual.memorySegment();
+        int rows = target.shape().first();
+        int columns = target.shape().last();
+        int upper = F32_BF16_SPECIES.loopBound(columns);
+        FloatVector factor = FloatVector.broadcast(F32_BF16_SPECIES, multiplier);
+        for (int row = 0; row < rows; row++) {
+            long targetBase = target.memorySegmentOffset(target.shape().getOffset(row, 0));
+            long residualBase = residual.memorySegmentOffset(residual.shape().getOffset(row, 0));
+            for (int column = 0; column < upper; column += F32_BF16_SPECIES.length()) {
+                long targetAddress = targetBase + (long) column * Short.BYTES;
+                long residualAddress = residualBase + (long) column * Short.BYTES;
+                FloatVector values = bf16Vector(targetMemory, targetAddress);
+                FloatVector additions = bf16Vector(residualMemory, residualAddress);
+                storeBf16Vector(targetMemory, targetAddress, values.mul(factor).add(additions));
+            }
+            for (int column = upper; column < columns; column++) {
+                target.set(target.get(row, column) * multiplier + residual.get(row, column), row, column);
             }
         }
     }

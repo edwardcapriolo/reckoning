@@ -1,6 +1,8 @@
 package io.teknek.reckoning.model.embeddinggemma2;
 
+import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor2.Lighter;
+import io.teknek.reckoning.tensor2.Softmax;
 import io.teknek.reckoning.tensor2.TensorRef;
 
 import java.util.Objects;
@@ -22,39 +24,30 @@ public final class EmbeddingGemma2AttentionSoftmaxOperation {
             if (score.dims() != 2) {
                 throw new IllegalArgumentException("Attention scores must be rank 2");
             }
-            for (int row = 0; row < score.shape().first(); row++) {
-                softmaxRow(score, row);
+            boolean[] visibleRows = maskScores(score);
+            try (TensorRef normalized = lighter.softmax(new Softmax(score).dim(-1).dtype(DType.F32))) {
+                lighter.copyStorage(normalized, score);
+            }
+            for (int row = 0; row < visibleRows.length; row++) {
+                if (!visibleRows[row]) {
+                    for (int key = 0; key < score.shape().last(); key++) {
+                        score.set(0.0f, row, key);
+                    }
+                }
             }
         }
     }
 
-    /** Normalizes one row while preserving zero probability for masked entries. */
-    private void softmaxRow(TensorRef score, int row) {
-        float maximum = -Float.MAX_VALUE;
-        boolean hasVisibleKey = false;
-        for (int key = 0; key < score.shape().last(); key++) {
-            float value = score.get(row, key);
-            if (value != MASKED_SCORE) {
-                hasVisibleKey = true;
-                maximum = Math.max(maximum, value);
-            }
-        }
-        if (!hasVisibleKey) {
+    /** Applies the attention mask and records rows that have at least one visible key. */
+    private boolean[] maskScores(TensorRef score) {
+        boolean[] visibleRows = new boolean[score.shape().first()];
+        for (int row = 0; row < score.shape().first(); row++) {
             for (int key = 0; key < score.shape().last(); key++) {
-                score.set(0.0f, row, key);
+                if (score.get(row, key) != MASKED_SCORE) {
+                    visibleRows[row] = true;
+                }
             }
-            return;
         }
-
-        float sum = 0.0f;
-        for (int key = 0; key < score.shape().last(); key++) {
-            float value = score.get(row, key);
-            float probability = value == MASKED_SCORE ? 0.0f : (float) Math.exp(value - maximum);
-            score.set(probability, row, key);
-            sum += probability;
-        }
-        for (int key = 0; key < score.shape().last(); key++) {
-            score.set(score.get(row, key) / sum, row, key);
-        }
+        return visibleRows;
     }
 }

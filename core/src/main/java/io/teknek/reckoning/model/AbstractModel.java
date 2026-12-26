@@ -21,6 +21,7 @@ import io.teknek.reckoning.CausualWhisperer;
 import io.teknek.reckoning.Classifier;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.classifier.ClassifyOutput;
+import io.teknek.reckoning.embedding.DimensionAwareEmbedding;
 import io.teknek.reckoning.embedding.PoolingLayer;
 
 import io.teknek.reckoning.embedding.PoolingType;
@@ -1216,6 +1217,11 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         } finally {
             c.stop();
         }
+    }
+
+    /** Returns the optional dimension-aware embedding capability of this model. */
+    public Optional<DimensionAwareEmbedding> dimensionAwareEmbedding() {
+        return Optional.empty();
     }
 
     private void deadReckoningTaskStart(String task, String input, String poolingType) {
