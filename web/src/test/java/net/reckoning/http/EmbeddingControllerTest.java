@@ -46,5 +46,12 @@ public class EmbeddingControllerTest {
                         .with(httpBasic("1","2"))
                         .contentType(MediaType.APPLICATION_JSON).content(s))
                 .andExpect(status().isOk());
+
+        request.setDimensions(128);
+        String dimensionRequest = j.getMapper().writeValueAsString(request);
+        mockMvc.perform(MockMvcRequestBuilders.post("/embeddings")
+                        .with(httpBasic("1","2"))
+                        .contentType(MediaType.APPLICATION_JSON).content(dimensionRequest))
+                .andExpect(status().isBadRequest());
     }
 }

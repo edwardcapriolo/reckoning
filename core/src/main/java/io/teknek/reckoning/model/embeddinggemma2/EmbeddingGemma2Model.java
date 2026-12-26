@@ -3,6 +3,7 @@ package io.teknek.reckoning.model.embeddinggemma2;
 import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.JsonUtils;
+import io.teknek.reckoning.embedding.DimensionAwareEmbedding;
 import io.teknek.reckoning.embedding.PoolingLayer;
 import io.teknek.reckoning.embedding.PoolingType;
 import io.teknek.reckoning.generator.EmbedInput;
@@ -29,7 +30,7 @@ import java.util.Optional;
 import java.nio.file.Path;
 
 /** Text-only EmbeddingGemma 2 encoder exposed through Reckoning's embedding API. */
-public final class EmbeddingGemma2Model extends AbstractModel {
+public final class EmbeddingGemma2Model extends AbstractModel implements DimensionAwareEmbedding {
     private final EmbeddingGemma2TextConfig textConfig;
     private TensorRef embeddingTable;
     private TensorRef pleProjection;
@@ -90,6 +91,16 @@ public final class EmbeddingGemma2Model extends AbstractModel {
     /** Encodes text with task prompting, optional MRL truncation, and post-truncation normalization. */
     public float[] embed(String input, EmbeddingGemma2EmbeddingOptions options) {
         return embedText(input, options);
+    }
+
+    @Override
+    public float[] embed(String input, int dimensions) {
+        return embed(input, new EmbeddingGemma2EmbeddingOptions(null, null, dimensions, true));
+    }
+
+    @Override
+    public Optional<DimensionAwareEmbedding> dimensionAwareEmbedding() {
+        return Optional.of(this);
     }
 
     private float[] embedText(String input, EmbeddingGemma2EmbeddingOptions options) {

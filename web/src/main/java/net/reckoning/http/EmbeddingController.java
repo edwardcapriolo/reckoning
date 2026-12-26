@@ -1,5 +1,6 @@
 package net.reckoning.http;
 
+import io.teknek.reckoning.embedding.DimensionAwareEmbedding;
 import io.teknek.reckoning.embedding.PoolingType;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.CreateEmbeddingRequest;
@@ -11,6 +12,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -41,7 +44,20 @@ public class EmbeddingController {
         if (z.isEmpty()){
             throw new RuntimeException("model not found " + request.getModel());
         }
-        float[] result = z.get().getValue().embed(request.getInput().getString(), PoolingType.AVG);
+        AbstractModel model = z.get().getValue();
+        float[] result;
+        try {
+            if (request.getDimensions() != null) {
+                DimensionAwareEmbedding dimensionAware = model.dimensionAwareEmbedding().orElseThrow(
+                        () -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                "Model does not support dimension-aware embeddings"));
+                result = dimensionAware.embed(request.getInput().getString(), request.getDimensions());
+            } else {
+                result = model.embed(request.getInput().getString(), PoolingType.AVG);
+            }
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
+        }
         List<BigDecimal> resultAsB = new ArrayList<>();
         for (float f: result){
             resultAsB.add(new BigDecimal(f));
