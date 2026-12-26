@@ -64,8 +64,8 @@ public final class EmbeddingGemma2PleBlockOperation {
         Objects.requireNonNull(lighter, "lighter");
         validateShapes(output, hiddenStates, perLayerInput, gateWeight, projectionWeight, normWeight);
 
-        try (TensorRef residual = lighter.allocate(DType.F32, TensorShape.of(hiddenStates.shape().first(), hiddenSize));
-             TensorRef gated = lighter.allocate(DType.F32,
+        try (TensorRef residual = lighter.allocate(hiddenStates.dType(), TensorShape.of(hiddenStates.shape().first(), hiddenSize));
+             TensorRef gated = lighter.allocate(hiddenStates.dType(),
                      TensorShape.of(hiddenStates.shape().first(), perLayerInputWidth))) {
             lighter.copyStorage(hiddenStates, residual);
             lighter.dotProductRows(gated, hiddenStates, gateWeight, 0, hiddenSize, 0, perLayerInputWidth, 0);

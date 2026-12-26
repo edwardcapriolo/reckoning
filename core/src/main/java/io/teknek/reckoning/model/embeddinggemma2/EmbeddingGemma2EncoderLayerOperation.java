@@ -111,8 +111,8 @@ public final class EmbeddingGemma2EncoderLayerOperation {
              TensorRef query = allocateRows(lighter, input, queryHeads * headWidth);
              TensorRef key = allocateRows(lighter, input, keyValueHeads * headWidth);
              TensorRef value = allocateRows(lighter, input, keyValueHeads * headWidth);
-             TensorRef attentionOutput = allocateRows(lighter, input, queryHeads * headWidth);
-             TensorRef projectedAttention = allocateRows(lighter, input);
+             TensorRef attentionOutput = allocateRows(lighter, input, queryHeads * headWidth, DType.F32);
+             TensorRef projectedAttention = allocateRows(lighter, input, hiddenSize, DType.F32);
              TensorRef normalizedAttention = allocateRows(lighter, input);
              TensorRef feedForwardInput = allocateRows(lighter, input);
              TensorRef feedForward = allocateRows(lighter, input);
@@ -120,13 +120,8 @@ public final class EmbeddingGemma2EncoderLayerOperation {
             rmsNorm.apply(normalized, input, inputNormWeight, lighter);
             attentionProjection.apply(query, key, value, normalized, queryWeight, keyWeight, valueWeight,
                     queryNormWeight, keyNormWeight, lighter, tuner);
-            roundBoundary(query, lighter);
-            roundBoundary(key, lighter);
-            roundBoundary(value, lighter);
-            queryRotary.apply(query, 0, lighter);
-            keyRotary.apply(key, 0, lighter);
-            roundBoundary(query, lighter);
-            roundBoundary(key, lighter);
+             queryRotary.apply(query, 0, lighter);
+             keyRotary.apply(key, 0, lighter);
             TensorRef[] queryHeadsRefs = rowsByHead(query, queryHeads, headWidth, lighter);
             TensorRef[] keyHeadsRefs = rowsByHead(key, keyValueHeads, headWidth, lighter);
             TensorRef[] scoreRefs = new TensorRef[queryHeads];
@@ -144,13 +139,12 @@ public final class EmbeddingGemma2EncoderLayerOperation {
                                 keyHeadsRefs[taskHead / (queryHeads / keyValueHeads)], scoreRefs[taskHead],
                                 layerType, slidingWindow, attentionMask, lighter);
                         attentionSoftmax.apply(new TensorRef[] {scoreRefs[taskHead]}, lighter);
-                        attentionValues.applyHead(scoreRefs[taskHead], value, attentionOutput, taskHead, lighter);
                     }));
                 }
                 for (ForkJoinTask<?> headTask : headTasks) {
                     headTask.join();
                 }
-                roundBoundary(attentionOutput, lighter);
+                attentionValues.apply(scoreRefs, value, attentionOutput, lighter);
             } finally {
                 closeAll(queryHeadsRefs);
                 closeAll(keyHeadsRefs);
@@ -158,31 +152,20 @@ public final class EmbeddingGemma2EncoderLayerOperation {
             }
             GemmDit.dotProductRows(lighter, tuner, "embeddinggemma2.attention.output", projectedAttention,
                     attentionOutput, outputWeight, 0, 0, queryHeads * headWidth, 0, hiddenSize, 0);
-            roundBoundary(projectedAttention, lighter);
-            rmsNorm.apply(normalizedAttention, projectedAttention, postAttentionNormWeight, lighter);
-            roundBoundary(normalizedAttention, lighter);
-            new CompositeOps(lighter).addResidual(normalizedAttention, input, 1.0f);
-            roundBoundary(normalizedAttention, lighter);
-            rmsNorm.apply(feedForwardInput, normalizedAttention, preFeedForwardNormWeight, lighter);
-            roundBoundary(feedForwardInput, lighter);
-            mlp.apply(feedForward, feedForwardInput, gateWeight, upWeight, downWeight, lighter, tuner);
-            rmsNorm.apply(projectedFeedForward, feedForward, postFeedForwardNormWeight, lighter);
-            roundBoundary(projectedFeedForward, lighter);
-            new CompositeOps(lighter).addResidual(projectedFeedForward, normalizedAttention, 1.0f);
-            roundBoundary(projectedFeedForward, lighter);
-            ple.apply(output, projectedFeedForward, perLayerInput, pleGateWeight, pleProjectionWeight,
-                    pleNormWeight, lighter);
+            try (TensorRef projectedAttentionBf16 = lighter.reshape(projectedAttention, DType.BF16,
+                    io.teknek.reckoning.tensor2.Threading.PROVIDER)) {
+                rmsNorm.apply(normalizedAttention, projectedAttentionBf16, postAttentionNormWeight, lighter);
+                new CompositeOps(lighter).addResidual(normalizedAttention, input, 1.0f);
+                rmsNorm.apply(feedForwardInput, normalizedAttention, preFeedForwardNormWeight, lighter);
+                mlp.apply(feedForward, feedForwardInput, gateWeight, upWeight, downWeight, lighter, tuner);
+                rmsNorm.apply(projectedFeedForward, feedForward, postFeedForwardNormWeight, lighter);
+                new CompositeOps(lighter).addResidual(projectedFeedForward, normalizedAttention, 1.0f);
+                ple.apply(output, projectedFeedForward, perLayerInput, pleGateWeight, pleProjectionWeight,
+                        pleNormWeight, lighter);
+            }
             if (layerScalar != 1.0f) {
                 lighter.multiplyAll(layerScalar, output);
             }
-        }
-    }
-
-    private void roundBoundary(TensorRef target, Lighter lighter) {
-        if (!roundBf16) return;
-        try (TensorRef bf16 = lighter.reshape(target, DType.BF16,
-                io.teknek.reckoning.tensor2.Threading.PROVIDER)) {
-            lighter.reshape(bf16, target, io.teknek.reckoning.tensor2.Threading.PROVIDER);
         }
     }
 
@@ -191,7 +174,11 @@ public final class EmbeddingGemma2EncoderLayerOperation {
     }
 
     private TensorRef allocateRows(Lighter lighter, TensorRef input, int width) {
-        return lighter.allocate(DType.F32, TensorShape.of(input.shape().first(), width));
+        return allocateRows(lighter, input, width, input.dType());
+    }
+
+    private TensorRef allocateRows(Lighter lighter, TensorRef input, int width, DType dtype) {
+        return lighter.allocate(dtype, TensorShape.of(input.shape().first(), width));
     }
 
     private TensorRef[] rowsByHead(TensorRef tensor, int heads, int width, Lighter lighter) {

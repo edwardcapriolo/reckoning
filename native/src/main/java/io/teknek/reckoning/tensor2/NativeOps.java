@@ -465,6 +465,27 @@ public class NativeOps implements TensorOps, CompositeOpsProvider, AutoCloseable
     @Override
     public Either<OpSupport, Void> dotProductRows(TensorRef output, TensorRef input, TensorRef weights,
             int inputColumnStart, int weightColumnStart, int columnLength, int weightRowStart,
+            int weightRowCount, int outputColumnStart, Threading threading) {
+        if (loaded && threading == Threading.PROVIDER
+                && (output.dType() == DType.F32 || output.dType() == DType.BF16)
+                && input.dType() == DType.BF16 && weights.dType() == DType.BF16
+                && TensorLayouts.supportsCpuRowMajorKernel(output)
+                && TensorLayouts.supportsCpuRowMajorKernel(input)
+                && TensorLayouts.supportsCpuRowMajorKernel(weights)) {
+            int status = Tensor2Native.tensor2_dot_product_rows_bf16_bf16_pool(
+                    baseSegment(output), baseSegment(input), baseSegment(weights),
+                    output.dType() == DType.BF16 ? 1 : 0, (int) output.shape().first(),
+                    inputColumnStart, weightColumnStart, columnLength, weightRowStart, weightRowCount,
+                    outputColumnStart, output.stride(), input.stride(), weights.stride());
+            return status == Tensor2Native.TENSOR2_OK() ? Either.Right(null) : Either.Left(OpSupport.Unsupported);
+        }
+        return dotProductRows(output, input, weights, inputColumnStart, weightColumnStart, columnLength,
+                weightRowStart, weightRowCount, outputColumnStart);
+    }
+
+    @Override
+    public Either<OpSupport, Void> dotProductRows(TensorRef output, TensorRef input, TensorRef weights,
+            int inputColumnStart, int weightColumnStart, int columnLength, int weightRowStart,
             int weightRowCount, int outputColumnStart) {
         if (!loaded || (output.dType() != DType.F32 && output.dType() != DType.BF16)
                 || (input.dType() != DType.F32 && input.dType() != DType.BF16 && input.dType() != DType.I8)

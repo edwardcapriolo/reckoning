@@ -1108,8 +1108,17 @@ public class Lighter {
             Preconditions.checkArgument(operation.threading() == Threading.PROVIDER,
                     "TILED batch dot products require PROVIDER threading");
             if (operation.rowChunkSize() == 0) return;
-            GemmKernel tileKernel = a.dType() == DType.BF16 && b.dType() == DType.BF16
-                    ? GemmKernel.ROW : GemmKernel.BATCH;
+            if (a.dType() == DType.BF16 && b.dType() == DType.BF16 && result.shape().first() == 1) {
+                // Native BF16 ROW already schedules the output rows through its persistent
+                // provider pool. Splitting a one-row projection here would create one Lighter
+                // task per tile, and each task would then wait on the shared native pool's
+                // single active operation. That is nested scheduling, not PyTorch-style
+                // matrix tiling, and turns the pathological one-row case into many serialized
+                // native submissions. Multi-row BF16 TILED operations retain normal tiling.
+                batchDotProduct(operation.withExecution(GemmKernel.ROW, Threading.PROVIDER), tags);
+                return;
+            }
+            GemmKernel tileKernel = GemmKernel.BATCH;
             int tileSize = operation.tileSize();
             int tileCount = (operation.rowChunkSize() + tileSize - 1) / tileSize;
             ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[tileCount];

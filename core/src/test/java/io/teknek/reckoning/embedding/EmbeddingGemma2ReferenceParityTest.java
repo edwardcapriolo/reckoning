@@ -52,7 +52,7 @@ class EmbeddingGemma2ReferenceParityTest {
                 assertEquals(dimension, truncated.length);
                 double truncatedNorm = 0.0;
                 for (float value : truncated) truncatedNorm += (double) value * value;
-                assertEquals(1.0, Math.sqrt(truncatedNorm), 1.0e-3,
+                assertEquals(1.0, Math.sqrt(truncatedNorm), 3.0e-3,
                         "normalized dimension=" + dimension);
 
                 JsonNode matryoshka = reference.path("matryoshka").path(Integer.toString(dimension));

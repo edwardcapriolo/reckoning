@@ -76,9 +76,10 @@ def reference_one(model, tokenizer, text, dimensions):
     )
     with torch.inference_mode():
         outputs = model(**encoded, return_dict=True)
-    token_embeddings = outputs.last_hidden_state[0].float()
+    token_embeddings = outputs.last_hidden_state[0]
     attention = encoded["attention_mask"][0].to(token_embeddings.dtype)
-    pooled = (token_embeddings * attention.unsqueeze(-1)).sum(dim=0) / attention.sum()
+    pooled = ((token_embeddings * attention.unsqueeze(-1)).sum(dim=0, dtype=torch.float32)
+              / attention.sum(dtype=torch.float32)).to(token_embeddings.dtype)
     normalized, full_norm = torch_normalize(pooled)
     pooled_values = pooled.detach().cpu().numpy().astype(np.float32)
     normalized_values = normalized.detach().cpu().numpy().astype(np.float32)

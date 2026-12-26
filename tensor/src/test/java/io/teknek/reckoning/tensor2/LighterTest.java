@@ -79,26 +79,22 @@ class LighterTest {
     }
 
     @Test
-    void multiplyAccumulateFallsBackToNaiveWhenPanamaDoesNotSupportDType() {
+    void multiplyAccumulateUsesPanamaForBf16() {
         MetricRegistry metricRegistry = new MetricRegistry();
         Lighter lighter = lighterWithUnsupportedSimd(metricRegistry);
-        TensorRef f32A = lighter.allocate(DType.F32, TensorShape.of(1, 1));
-        TensorRef f32B = lighter.allocate(DType.F32, TensorShape.of(1, 1));
-        TensorRef a = new TensorRef(new TensorRefState(LeaseState.USED, null, f32A.underlying(), f32A.shape(),
-                DType.BF16, f32A.stride(), f32A.device(), Map.of(), null));
-        TensorRef b = new TensorRef(new TensorRefState(LeaseState.USED, null, f32B.underlying(), f32B.shape(),
-                DType.BF16, f32B.stride(), f32B.device(), Map.of(), null));
-        a.underlying().set(2.0f, 0, 0);
-        b.underlying().set(3.0f, 0, 0);
+        TensorRef a = lighter.allocate(DType.BF16, TensorShape.of(1, 1));
+        TensorRef b = lighter.allocate(DType.BF16, TensorShape.of(1, 1));
+        a.set(2.0f, 0, 0);
+        b.set(3.0f, 0, 0);
 
         lighter.multiplyAccumulate(new MultiplyAccumulate(b).into(a).offsetAndLength(0, 1), Map.of("phase", "test"));
 
-        assertEquals(6.0f, a.underlying().get(0, 0));
+        assertEquals(6.0f, a.get(0, 0), 0.1f);
         assertEquals(0, metricRegistry.meter(new MetricName("tensor2.multiply_accumulate",
                 Map.of("phase", "test", Lighter.TENSOR_OP_KEY, "SIMD"))).getCount());
-        assertEquals(0, metricRegistry.meter(new MetricName("tensor2.multiply_accumulate",
-                Map.of("phase", "test", Lighter.TENSOR_OP_KEY, "PANAMA"))).getCount());
         assertEquals(1, metricRegistry.meter(new MetricName("tensor2.multiply_accumulate",
+                Map.of("phase", "test", Lighter.TENSOR_OP_KEY, "PANAMA"))).getCount());
+        assertEquals(0, metricRegistry.meter(new MetricName("tensor2.multiply_accumulate",
                 Map.of("phase", "test", Lighter.TENSOR_OP_KEY, "NAIVE"))).getCount());
     }
 

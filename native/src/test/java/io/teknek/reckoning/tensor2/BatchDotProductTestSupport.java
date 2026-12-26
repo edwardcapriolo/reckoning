@@ -114,7 +114,9 @@ final class BatchDotProductTestSupport {
         actual.batchDotProduct(operation(c, actualResult, actualA, actualB, kernel));
 
         assertClose(dtypeCase, c, expectedResult, actualResult);
-        long expectedProviderCalls = kernel == GemmKernel.TILED
+        boolean bf16OneRowFallback = kernel == GemmKernel.TILED && c.resultRows() == 1
+                && dtypeCase.aType() == DType.BF16 && dtypeCase.bType() == DType.BF16;
+        long expectedProviderCalls = kernel == GemmKernel.TILED && !bf16OneRowFallback
                 ? (c.rowChunkSize() + 7 - 1) / 7
                 : 1;
         assertEquals(expectedProviderCalls, metrics.meter(new io.dropwizard.metrics5.MetricName("tensor2.batch_dot_product",
@@ -138,7 +140,7 @@ final class BatchDotProductTestSupport {
 
         for (int row = 0; row < c.resultRows(); row++) {
             for (int column = 0; column < c.resultColumns(); column++) {
-                assertEquals(expectedResult.get(row, column), actualResult.get(row, column), 0.08f,
+                assertEquals(expectedResult.get(row, column), actualResult.get(row, column), 0.001f,
                         c + " row=" + row + " column=" + column);
             }
         }
@@ -160,7 +162,7 @@ final class BatchDotProductTestSupport {
 
         for (int row = 0; row < c.resultRows(); row++) {
             for (int column = 0; column < c.resultColumns(); column++) {
-                assertEquals(expectedResult.get(row, column), actualResult.get(row, column), 0.08f,
+                assertEquals(expectedResult.get(row, column), actualResult.get(row, column), 0.001f,
                         c + " " + candidate.name() + " row=" + row + " column=" + column);
             }
         }
@@ -180,6 +182,51 @@ final class BatchDotProductTestSupport {
     static Stream<Arguments> bf16OutputCases() {
         return BatchDotProductFuzzCases.cases().flatMap(args -> kernelsFor((BatchDotProductFuzzCases.Case) args.get()[0], DType.BF16, DType.BF16,
                 DType.BF16).stream().map(kernel -> Arguments.of(args.get()[0], kernel)));
+    }
+
+    static Stream<Arguments> focusedBf16OutputCases() {
+        Stream<BatchDotProductFuzzCases.Case> edgeCases = BatchDotProductFuzzCases.cases()
+                .map(Arguments::get)
+                .map(values -> (BatchDotProductFuzzCases.Case) values[0])
+                .filter(c -> c.columnLength() >= 64)
+                .limit(8);
+        Stream<BatchDotProductFuzzCases.Case> modelCases = Stream.of(
+                new BatchDotProductFuzzCases.Case("embedding_mlp_gate_up", 10, 0, 0, 0,
+                        512, 0, 0, 2048, 701),
+                new BatchDotProductFuzzCases.Case("embedding_mlp_down", 10, 0, 0, 0,
+                        2048, 0, 0, 512, 703),
+                new BatchDotProductFuzzCases.Case("embedding_attention", 10, 0, 0, 0,
+                        512, 0, 0, 1024, 705),
+                new BatchDotProductFuzzCases.Case("embedding_ple", 10, 0, 0, 0,
+                        512, 0, 0, 12288, 707));
+        return Stream.concat(edgeCases, modelCases)
+                .flatMap(c -> Stream.of(GemmKernel.BATCH, GemmKernel.ROW, GemmKernel.TILED)
+                        .map(kernel -> Arguments.of(c, kernel)));
+    }
+
+    static Stream<Arguments> focusedRowBf16Candidates() {
+        Candidate panama = new Candidate("PANAMA", true, () -> new Lighter(nullMetricRegistry(),
+                Map.of(TensorProviderKind.PANAMA, new PanamaOps())));
+        Candidate simd = new Candidate("SIMD", NativeOps.isAvailable(), () -> new Lighter(nullMetricRegistry(),
+                Map.of(TensorProviderKind.SIMD, new NativeOps(), TensorProviderKind.PANAMA, new PanamaOps())));
+        Stream<BatchDotProductFuzzCases.Case> edgeCases = BatchDotProductFuzzCases.cases()
+                .map(Arguments::get)
+                .map(values -> (BatchDotProductFuzzCases.Case) values[0])
+                .filter(c -> c.columnLength() >= 64)
+                .limit(8);
+        Stream<BatchDotProductFuzzCases.Case> modelCases = Stream.of(
+                new BatchDotProductFuzzCases.Case("embedding_mlp_gate_up", 10, 0, 0, 0,
+                        512, 0, 0, 2048, 701),
+                new BatchDotProductFuzzCases.Case("embedding_mlp_down", 10, 0, 0, 0,
+                        2048, 0, 0, 512, 703),
+                new BatchDotProductFuzzCases.Case("embedding_attention", 10, 0, 0, 0,
+                        512, 0, 0, 1024, 705),
+                new BatchDotProductFuzzCases.Case("embedding_ple", 10, 0, 0, 0,
+                        512, 0, 0, 12288, 707));
+        return Stream.concat(edgeCases, modelCases)
+                .flatMap(c -> Stream.of(panama, simd).filter(Candidate::enabled)
+                        .flatMap(candidate -> Stream.of(GemmKernel.BATCH, GemmKernel.ROW, GemmKernel.TILED)
+                                .map(kernel -> Arguments.of(c, candidate, kernel))));
     }
 
     static Stream<Arguments> casesAndCandidates() {

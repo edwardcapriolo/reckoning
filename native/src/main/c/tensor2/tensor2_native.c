@@ -92,6 +92,9 @@ float tensor2_sum_f32(const float *input, int row, int offset, int length, int i
 
 #if defined(TENSOR2_ARM_NEON)
 #include <arm_neon.h>
+#if defined(__ARM_FEATURE_BF16_VECTOR_ARITHMETIC)
+#define TENSOR2_HAS_BFDOT 1
+#endif
 #else
 #include <immintrin.h>
 #endif
@@ -349,11 +352,50 @@ static inline uint16_t tensor2_f32_to_bf16(float value) {
     return (uint16_t) (bits >> 16);
 }
 
-static inline float tensor2_dot_bf16_bf16(const uint16_t *a, const uint16_t *b, int length) {
-    int column = 0;
-#if defined(TENSOR2_ARM_NEON)
+#if defined(TENSOR2_HAS_BFDOT)
+__attribute__((target("+bf16"))) static inline float tensor2_dot_bf16_bf16_bfdot(
+        const uint16_t *a, const uint16_t *b, int length) {
     float32x4_t acc0 = vdupq_n_f32(0.0f);
     float32x4_t acc1 = vdupq_n_f32(0.0f);
+    int column = 0;
+    for (; column + 8 <= length; column += 8) {
+        bfloat16x8_t av = vld1q_bf16((const bfloat16_t *) (a + column));
+        bfloat16x8_t bv = vld1q_bf16((const bfloat16_t *) (b + column));
+        acc0 = vbfdotq_f32(acc0, av, bv);
+    }
+    float sum = vaddvq_f32(acc0);
+    for (; column < length; column++) {
+        sum += tensor2_bf16_to_f32(a[column]) * tensor2_bf16_to_f32(b[column]);
+    }
+    return sum;
+}
+#endif
+
+static inline float tensor2_dot_bf16_bf16(const uint16_t *a, const uint16_t *b, int length) {
+#if defined(TENSOR2_HAS_BFDOT)
+    return tensor2_dot_bf16_bf16_bfdot(a, b, length);
+#else
+    int column = 0;
+#if defined(TENSOR2_ARM_NEON)
+    float32x4_t acc[8] = {
+            vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+            vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f)};
+    for (; column + 32 <= length; column += 32) {
+        for (int pair = 0; pair < 4; pair++) {
+            uint16x8_t ar = vld1q_u16(a + column + pair * 8);
+            uint16x8_t br = vld1q_u16(b + column + pair * 8);
+            uint32x4_t ai0 = vshlq_n_u32(vmovl_u16(vget_low_u16(ar)), 16);
+            uint32x4_t ai1 = vshlq_n_u32(vmovl_u16(vget_high_u16(ar)), 16);
+            uint32x4_t bi0 = vshlq_n_u32(vmovl_u16(vget_low_u16(br)), 16);
+            uint32x4_t bi1 = vshlq_n_u32(vmovl_u16(vget_high_u16(br)), 16);
+            acc[pair * 2] = vfmaq_f32(acc[pair * 2], vreinterpretq_f32_u32(ai0),
+                    vreinterpretq_f32_u32(bi0));
+            acc[pair * 2 + 1] = vfmaq_f32(acc[pair * 2 + 1], vreinterpretq_f32_u32(ai1),
+                    vreinterpretq_f32_u32(bi1));
+        }
+    }
+    float sum = 0.0f;
+    for (int i = 0; i < 8; i++) sum += vaddvq_f32(acc[i]);
     for (; column + 8 <= length; column += 8) {
         uint16x8_t ar = vld1q_u16(a + column);
         uint16x8_t br = vld1q_u16(b + column);
@@ -361,23 +403,39 @@ static inline float tensor2_dot_bf16_bf16(const uint16_t *a, const uint16_t *b, 
         uint32x4_t ai1 = vshlq_n_u32(vmovl_u16(vget_high_u16(ar)), 16);
         uint32x4_t bi0 = vshlq_n_u32(vmovl_u16(vget_low_u16(br)), 16);
         uint32x4_t bi1 = vshlq_n_u32(vmovl_u16(vget_high_u16(br)), 16);
-        acc0 = vfmaq_f32(acc0, vreinterpretq_f32_u32(ai0), vreinterpretq_f32_u32(bi0));
-        acc1 = vfmaq_f32(acc1, vreinterpretq_f32_u32(ai1), vreinterpretq_f32_u32(bi1));
+        sum += vaddvq_f32(vfmaq_f32(vdupq_n_f32(0.0f), vreinterpretq_f32_u32(ai0),
+                vreinterpretq_f32_u32(bi0)));
+        sum += vaddvq_f32(vfmaq_f32(vdupq_n_f32(0.0f), vreinterpretq_f32_u32(ai1),
+                vreinterpretq_f32_u32(bi1)));
     }
-    float sum = vaddvq_f32(vaddq_f32(acc0, acc1));
 #elif defined(__AVX2__)
-    __m256 acc = _mm256_setzero_ps();
+    __m256 acc[8] = {
+            _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(),
+            _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
+    for (; column + 64 <= length; column += 64) {
+        for (int vector = 0; vector < 8; vector++) {
+            __m128i ar = _mm_loadu_si128((const __m128i *) (a + column + vector * 8));
+            __m128i br = _mm_loadu_si128((const __m128i *) (b + column + vector * 8));
+            __m256 av = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(ar), 16));
+            __m256 bv = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(br), 16));
+#if defined(__FMA__)
+            acc[vector] = _mm256_fmadd_ps(av, bv, acc[vector]);
+#else
+            acc[vector] = _mm256_add_ps(acc[vector], _mm256_mul_ps(av, bv));
+#endif
+        }
+    }
+    float sum = 0.0f;
+    for (int vector = 0; vector < 8; vector++) {
+        sum += tensor2_hsum8(acc[vector]);
+    }
     for (; column + 8 <= length; column += 8) {
         __m128i ar = _mm_loadu_si128((const __m128i *) (a + column));
         __m128i br = _mm_loadu_si128((const __m128i *) (b + column));
         __m256 av = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(ar), 16));
         __m256 bv = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(br), 16));
-        acc = _mm256_add_ps(acc, _mm256_mul_ps(av, bv));
+        sum += tensor2_hsum8(_mm256_mul_ps(av, bv));
     }
-    float lanes[8] __attribute__((aligned(32)));
-    _mm256_store_ps(lanes, acc);
-    float sum = lanes[0] + lanes[1] + lanes[2] + lanes[3]
-            + lanes[4] + lanes[5] + lanes[6] + lanes[7];
 #else
     float sum = 0.0f;
 #endif
@@ -385,6 +443,7 @@ static inline float tensor2_dot_bf16_bf16(const uint16_t *a, const uint16_t *b, 
         sum += tensor2_bf16_to_f32(a[column]) * tensor2_bf16_to_f32(b[column]);
     }
     return sum;
+#endif
 }
 
 static inline float tensor2_dot_bf16_f32(const uint16_t *a, const float *b, int length) {
@@ -537,7 +596,7 @@ static void *tensor2_bf16_pool_worker(void *opaque) {
         if (job.kind == TENSOR2_POOL_BF16) {
             tensor2_dot_product_rows_bf16_bf16(job.result, job.input, job.weights,
                     job.result_bf16, 1, job.input_start, job.weight_start, job.input_length,
-                    job.weight_row, 1, job.result_column_start, job.result_stride,
+                    job.weight_row, job.weight_row_count, job.result_column_start, job.result_stride,
                     job.input_stride, job.weight_stride);
         } else if (job.kind == TENSOR2_POOL_F32_Q4) {
             tensor2_gemm_f32_q4(job.result, job.input, job.weights, job.weight_scales,
@@ -612,7 +671,7 @@ tensor2_status tensor2_dot_product_rows_bf16_bf16_pool(
     if (!tensor2_pool_initialized || result_rows < 0 || weight_row_count < 0) return TENSOR2_UNSUPPORTED;
     if (result_rows == 0 || weight_row_count == 0) return TENSOR2_OK;
 
-    int count = result_rows * weight_row_count;
+    int count = result_rows;
     tensor2_bf16_pool_job *jobs = calloc((size_t) count, sizeof(*jobs));
     if (jobs == NULL) return TENSOR2_UNSUPPORTED;
     pthread_mutex_lock(&tensor2_pool.mutex);
@@ -623,22 +682,21 @@ tensor2_status tensor2_dot_product_rows_bf16_bf16_pool(
     tensor2_pool.next_job = 0;
     int result_bytes = result_bf16 ? 2 : 4;
     for (int row = 0; row < result_rows; row++) {
-        for (int weight = 0; weight < weight_row_count; weight++) {
-            tensor2_pool.jobs[tensor2_pool.job_count++] = (tensor2_bf16_pool_job) {
-                    .kind = TENSOR2_POOL_BF16,
-                    .result = (char *) result + row * result_stride * result_bytes,
-                    .input = input + row * input_stride,
-                    .weights = weights,
-                    .result_bf16 = result_bf16,
-                    .input_start = input_start,
-                    .weight_start = weight_start,
-                    .input_length = input_length,
-                    .weight_row = weight_row_start + weight,
-                    .result_column_start = result_column_start + weight,
-                    .result_stride = result_stride,
-                    .input_stride = input_stride,
-                    .weight_stride = weight_stride};
-        }
+        tensor2_pool.jobs[tensor2_pool.job_count++] = (tensor2_bf16_pool_job) {
+                .kind = TENSOR2_POOL_BF16,
+                .result = (char *) result + row * result_stride * result_bytes,
+                .input = input + row * input_stride,
+                .weights = weights,
+                .result_bf16 = result_bf16,
+                .input_start = input_start,
+                .weight_start = weight_start,
+                .input_length = input_length,
+                .weight_row = weight_row_start,
+                .weight_row_count = weight_row_count,
+                .result_column_start = result_column_start,
+                .result_stride = result_stride,
+                .input_stride = input_stride,
+                .weight_stride = weight_stride};
     }
     tensor2_pool.remaining = tensor2_pool.job_count;
     tensor2_pool.active = 1;

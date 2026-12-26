@@ -35,7 +35,13 @@ elif find "$ROOT_DIR/core/src/main/java" "$ROOT_DIR/core/src/test/java" "$ROOT_D
 fi
 if [ "$FORCE_BUILD" = "1" ] || [ "$NEEDS_BUILD" = "1" ]; then
   echo "Compiling embedding showdown runner..."
-  MAVEN_OPTS="${MAVEN_OPTS:-} -XX:TieredStopAtLevel=1" mvn -t "$TOOLCHAINS" -q -pl core -am -DskipTests test-compile
+  if [ "$FORCE_BUILD" = "1" ]; then
+    MAVEN_OPTS="${MAVEN_OPTS:-} -XX:TieredStopAtLevel=1" mvn -t "$TOOLCHAINS" -q -pl core -am clean test-compile
+  else
+    MAVEN_OPTS="${MAVEN_OPTS:-} -XX:TieredStopAtLevel=1" mvn -t "$TOOLCHAINS" -q -pl core -am -DskipTests test-compile
+  fi
+  MAVEN_OPTS="${MAVEN_OPTS:-} -XX:TieredStopAtLevel=1" mvn -t "$TOOLCHAINS" -q -pl tensor -am -DskipTests install
+  MAVEN_OPTS="${MAVEN_OPTS:-} -XX:TieredStopAtLevel=1" mvn -t "$TOOLCHAINS" -q -pl native-all -am -DskipTests install
 fi
 
 COMMON_ARGS="--model-dir $MODEL_DIR --corpus $CORPUS --warmup $WARMUP --iterations $ITERATIONS"

@@ -67,7 +67,7 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
         return new EmbedInput(this) {
             @Override
             public TensorRef inputTokenToEmbedding(int inputToken, int position) {
-                TensorRef output = makeF32(1, textConfig.hiddenSize);
+                TensorRef output = makeWorking(1, textConfig.hiddenSize);
                 new EmbeddingGemma2ScaledWordEmbeddingOperation().apply(output, embeddingTable,
                         new int[] {inputToken}, roundedEmbeddingScale(), lighter);
                 return output;
@@ -167,26 +167,23 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
     }
 
     private TensorRef encode(int[] tokenIds, int[] attentionMask) {
-        TensorRef hidden = makeF32(tokenIds.length, textConfig.hiddenSize);
+        TensorRef hidden = makeWorking(tokenIds.length, textConfig.hiddenSize);
         try (var ignored = InferenceProfiler.timer(metricRegistry, "embeddinggemma2.embedding").time()) {
             new EmbeddingGemma2ScaledWordEmbeddingOperation().apply(hidden, embeddingTable, tokenIds,
                     roundedEmbeddingScale(), lighter);
         }
-        roundBoundary(hidden);
-        TensorRef perLayer = makeF32(tokenIds.length,
+        TensorRef perLayer = makeWorking(tokenIds.length,
                 textConfig.numHiddenLayers * textConfig.hiddenSizePerLayerInput);
         try (var ignored = InferenceProfiler.timer(metricRegistry, "embeddinggemma2.ple_projection").time()) {
             new EmbeddingGemma2PleProjectionOperation(textConfig.hiddenSize, textConfig.numHiddenLayers,
                     textConfig.hiddenSizePerLayerInput).apply(perLayer, hidden, pleProjection, lighter, this);
-            roundBoundary(perLayer);
             new EmbeddingGemma2PleGroupedRmsNormOperation(textConfig.numHiddenLayers,
                     textConfig.hiddenSizePerLayerInput, textConfig.rmsNormEps).apply(perLayer, pleNorm, lighter);
-            roundBoundary(perLayer);
         }
         for (int layerIndex = 0; layerIndex < layers.length; layerIndex++) {
             LayerWeights layer = layers[layerIndex];
             try (TensorRef perLayerInput = layerInput(perLayer, layerIndex)) {
-                TensorRef next = makeF32(tokenIds.length, textConfig.hiddenSize);
+                TensorRef next = makeWorking(tokenIds.length, textConfig.hiddenSize);
                 try (var ignored = InferenceProfiler.timer(metricRegistry,
                         "embeddinggemma2.layer." + layerIndex).time()) {
                     layer.operation.apply(next, hidden, perLayerInput, layer.inputNorm, layer.query, layer.key,
@@ -200,7 +197,7 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
             }
         }
         try (var ignored = InferenceProfiler.timer(metricRegistry, "embeddinggemma2.final_norm").time();
-             TensorRef normalized = makeF32(tokenIds.length, textConfig.hiddenSize)) {
+             TensorRef normalized = makeWorking(tokenIds.length, textConfig.hiddenSize)) {
              new EmbeddingGemma2RmsNormOperation(textConfig.rmsNormEps).apply(normalized, hidden, finalNorm, lighter);
              lighter.copyStorage(normalized, hidden);
         }
@@ -234,17 +231,8 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
         io.teknek.reckoning.tensor2.GemmDit.dotProductRows(lighter, this, "embeddinggemma2.output_projection",
                 projected, pooled, embeddingProjection, 0, 0, textConfig.hiddenSize, 0,
                 textConfig.embeddingDim, 0);
-        roundBoundary(projected);
         pooled.close();
         return projected;
-    }
-
-    private void roundBoundary(TensorRef target) {
-        if (!usesBf16Reference()) return;
-        try (TensorRef bf16 = lighter.reshape(target, DType.BF16,
-                io.teknek.reckoning.tensor2.Threading.PROVIDER)) {
-            lighter.reshape(bf16, target, io.teknek.reckoning.tensor2.Threading.PROVIDER);
-        }
     }
 
     private LayerWeights[] loadLayers() {
@@ -284,7 +272,7 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
     }
 
     private TensorRef layerInput(TensorRef perLayer, int layer) {
-        TensorRef result = makeF32(perLayer.shape().first(), textConfig.hiddenSizePerLayerInput);
+        TensorRef result = makeWorking(perLayer.shape().first(), textConfig.hiddenSizePerLayerInput);
         int offset = layer * textConfig.hiddenSizePerLayerInput;
         for (int row = 0; row < result.shape().first(); row++) {
             for (int column = 0; column < result.shape().last(); column++) {
@@ -351,6 +339,10 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
 
     private TensorRef makeF32(int... shape) {
         return lighter.allocate(DType.F32, TensorShape.of(shape));
+    }
+
+    private TensorRef makeWorking(int... shape) {
+        return lighter.allocate(modelDType == DType.BF16 ? DType.BF16 : workingDType, TensorShape.of(shape));
     }
 
     private float roundedEmbeddingScale() {

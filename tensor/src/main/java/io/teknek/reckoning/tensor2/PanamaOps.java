@@ -1564,6 +1564,29 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
                 || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
             return Either.Left(OpSupport.Unsupported);
         }
+        if (a.dType() == DType.BF16 && b.dType() == DType.BF16) {
+            Preconditions.checkArgument(a.dims() == b.dims());
+            Preconditions.checkArgument(a.shape().last() == b.shape().last());
+            Preconditions.checkArgument(b.shape().first() == 1 || a.shape().first() == b.shape().first());
+            Preconditions.checkArgument(offset >= 0 && length >= 0 && offset + length <= a.shape().last());
+            int end = offset + length;
+            for (int ai = 0; ai < a.shape().first(); ai++) {
+                int bi = b.shape().first() > 1 ? ai : 0;
+                int i = offset;
+                int upperBound = offset + F32_BF16_SPECIES.loopBound(length);
+                for (; i < upperBound; i += F32_BF16_SPECIES.length()) {
+                    long aOffset = memoryOffset(a, ai, i);
+                    long bOffset = memoryOffset(b, bi, i);
+                    FloatVector va = bf16Vector(a, aOffset);
+                    FloatVector vb = bf16Vector(b, bOffset);
+                    storeBf16Vector(a, aOffset, va.mul(vb));
+                }
+                for (; i < end; i++) {
+                    a.set(a.get(ai, i) * b.get(bi, i), ai, i);
+                }
+            }
+            return Either.Right(null);
+        }
         if (a.dType() != DType.F32 || b.dType() != DType.F32) {
             return Either.Left(OpSupport.Unsupported);
         }

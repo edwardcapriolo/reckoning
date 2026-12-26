@@ -2,11 +2,17 @@ package io.teknek.reckoning.model.embeddinggemma2;
 
 import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.tensor2.TensorRef;
+import io.teknek.reckoning.tensor2.BatchDotProduct;
+import io.teknek.reckoning.tensor2.GemmKernel;
+import io.teknek.reckoning.tensor2.Threading;
+import io.teknek.reckoning.tensor2.Transpose;
+import io.teknek.reckoning.tensor.TensorShape;
 
 import java.util.Objects;
 
 /** Aggregates value rows using per-head attention probabilities. */
 public final class EmbeddingGemma2AttentionValueOperation {
+    private static final int OUTPUT_TILE_SIZE = 64;
     private final int queryHeads;
     private final int keyValueHeads;
     private final int headWidth;
@@ -34,35 +40,43 @@ public final class EmbeddingGemma2AttentionValueOperation {
             throw new IllegalArgumentException("Invalid EmbeddingGemma 2 attention value tensor shapes");
         }
         lighter.clear(output);
-        for (int head = 0; head < queryHeads; head++) {
-            applyHead(scores[head], values, output, head, lighter);
+        try (TensorRef transposedValues = lighter.allocate(values.dType(),
+                TensorShape.of(values.shape().last(), values.shape().first()))) {
+            lighter.transpose(new Transpose(values).destination(transposedValues));
+            for (int head = 0; head < queryHeads; head++) {
+                applyHead(scores[head], transposedValues, output, head, lighter);
+            }
         }
     }
 
     /** Aggregates one query head into its disjoint packed output range. */
-    public void applyHead(TensorRef score, TensorRef values, TensorRef output, int head, Lighter lighter) {
+    public void applyHead(TensorRef score, TensorRef transposedValues, TensorRef output, int head, Lighter lighter) {
         Objects.requireNonNull(score, "score");
-        Objects.requireNonNull(values, "values");
+        Objects.requireNonNull(transposedValues, "transposedValues");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(lighter, "lighter");
         if (head < 0 || head >= queryHeads) {
             throw new IllegalArgumentException("Attention head is out of bounds");
         }
             if (score == null || score.dims() != 2 || score.shape().first() != output.shape().first()
-                    || score.shape().last() != values.shape().first()) {
+                    || score.shape().last() != transposedValues.shape().last()) {
                 throw new IllegalArgumentException("Attention score shape does not match values");
             }
             int valueHead = head / (queryHeads / keyValueHeads);
             int outputOffset = head * headWidth;
             int valueOffset = valueHead * headWidth;
-        for (int query = 0; query < output.shape().first(); query++) {
-            for (int dimension = 0; dimension < headWidth; dimension++) {
-                float sum = 0.0f;
-                for (int key = 0; key < values.shape().first(); key++) {
-                    sum += score.get(query, key) * values.get(key, valueOffset + dimension);
-                }
-                output.set(sum, query, outputOffset + dimension);
-            }
-        }
+            lighter.batchDotProduct(new BatchDotProduct()
+                    .result(output)
+                    .a(score)
+                    .b(transposedValues)
+                    .aColumnOffset(0)
+                    .bColumnOffset(0)
+                    .columnLength(score.shape().last())
+                    .resultRowOffset(outputOffset - valueOffset)
+                    .bRowOffset(valueOffset)
+                    .rowChunkSize(headWidth)
+                    .kernel(GemmKernel.TILED)
+                    .threading(Threading.PROVIDER)
+                    .tileSize(OUTPUT_TILE_SIZE));
     }
 }
