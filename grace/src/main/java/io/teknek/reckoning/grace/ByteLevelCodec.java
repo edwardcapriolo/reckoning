@@ -30,8 +30,11 @@ final class ByteLevelCodec {
     }
 
     static String encode(String value) {
+        return encodeBytes(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String encodeBytes(byte[] bytes) {
         StringBuilder encoded = new StringBuilder();
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         for (byte current : bytes) {
             int unsigned = Byte.toUnsignedInt(current);
             encoded.appendCodePoint(BYTE_TO_CODEPOINT.get(unsigned));

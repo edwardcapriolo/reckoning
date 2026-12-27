@@ -29,10 +29,23 @@ public class AutoTokenizer {
         ObjectMapper objectMapper = new ObjectMapper();
 
         try {
-            JsonNode tokenizerDocument = objectMapper.readTree(new File(path, "tokenizer.json"));
             JsonNode tokenizerConfigDocument = readOptionalJson(objectMapper, new File(path, "tokenizer_config.json"));
-            JsonNode specialTokensMapDocument = readOptionalJson(objectMapper, new File(path, "special_tokens_map.json"));
             JsonNode modelConfigDocument = readOptionalJson(objectMapper, new File(path, "config.json"));
+            File qwen4Vocabulary = new File(path, TiktokenTokenizer.VOCAB_FILE_NAME);
+            if (qwen4Vocabulary.isFile()) {
+                String tokenizerClass = tokenizerConfigDocument == null
+                        ? null : tokenizerConfigDocument.path("tokenizer_class").asText(null);
+                String modelType = modelConfigDocument == null
+                        ? null : modelConfigDocument.path("model_type").asText(null);
+                if (Qwen4Tokenizer.TOKENIZER_CLASS_NAME.equals(tokenizerClass)
+                        || Qwen4Tokenizer.MODEL_TYPE.equals(modelType)
+                        || Qwen4Tokenizer.TEXT_MODEL_TYPE.equals(modelType)) {
+                    return Qwen4Tokenizer.fromPretrained(path.toPath());
+                }
+                return TiktokenTokenizer.fromPretrained(path.toPath());
+            }
+            JsonNode tokenizerDocument = objectMapper.readTree(new File(path, "tokenizer.json"));
+            JsonNode specialTokensMapDocument = readOptionalJson(objectMapper, new File(path, "special_tokens_map.json"));
 
             Map<String, Integer> vocab = readVocab(path, tokenizerDocument, objectMapper);
             UnigramModel unigramModel = parseUnigramModel(tokenizerDocument, vocab);
