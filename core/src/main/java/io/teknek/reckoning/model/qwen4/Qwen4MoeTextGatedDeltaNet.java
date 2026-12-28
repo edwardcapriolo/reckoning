@@ -4,6 +4,7 @@ import io.teknek.reckoning.generator2.SelfAttention2;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.tensor.kv.KvCacheSession;
 import io.teknek.reckoning.tensor2.TensorRef;
+import io.teknek.reckoning.generator2.LinearProjection;
 import io.teknek.reckoning.generator.ForwardPhase;
 
 import java.util.List;
@@ -21,15 +22,53 @@ public final class Qwen4MoeTextGatedDeltaNet implements SelfAttention2 {
     private final AbstractModel model;
     private final Qwen4MoeTextConfig config;
     private final int layerIndex;
+    private final LinearProjection inProjQkv;
+    private final LinearProjection inProjZ;
+    private final LinearProjection inProjB;
+    private final LinearProjection inProjA;
 
-    public Qwen4MoeTextGatedDeltaNet(AbstractModel model, Qwen4MoeTextConfig config, int layerIndex) {
+    public Qwen4MoeTextGatedDeltaNet(AbstractModel model, Qwen4MoeTextConfig config, int layerIndex,
+            TensorRef inProjQkv, TensorRef inProjZ, TensorRef inProjB, TensorRef inProjA) {
         this.model = java.util.Objects.requireNonNull(model, "model");
         this.config = java.util.Objects.requireNonNull(config, "config");
         this.layerIndex = layerIndex;
+        int inputWidth = config.embeddingLength;
+        int outputWidth = 2 * config.linearNumKeyHeads * config.linearKeyHeadDim
+                + config.linearNumValueHeads * config.linearValueHeadDim;
+        this.inProjQkv = new LinearProjection(model, inProjQkv, inputWidth, outputWidth,
+                "linear_attn.in_proj_qkv");
+        this.inProjZ = new LinearProjection(model, inProjZ, inputWidth,
+                config.linearNumValueHeads * config.linearValueHeadDim, "linear_attn.in_proj_z");
+        this.inProjB = new LinearProjection(model, inProjB, inputWidth,
+                config.linearNumValueHeads, "linear_attn.in_proj_b");
+        this.inProjA = new LinearProjection(model, inProjA, inputWidth,
+                config.linearNumValueHeads, "linear_attn.in_proj_a");
         if (!config.isLinearAttentionLayer(layerIndex)) {
-            throw new IllegalArgumentException("Qwen4 Gated DeltaNet requires a linear_attention layer: "
+                throw new IllegalArgumentException("Qwen4 Gated DeltaNet requires a "
+                        + Qwen4MoeTextConfig.LINEAR_ATTENTION + " layer: "
                     + layerIndex);
         }
+    }
+
+    /** Implements the source {@code self.in_proj_qkv(hidden_states)} projection. */
+    TensorRef projectQkv(TensorRef hiddenStates) {
+        if (hiddenStates.shape().last() != config.embeddingLength) {
+            throw new IllegalArgumentException("Expected hidden width " + config.embeddingLength
+                    + " but got " + hiddenStates.shape().last());
+        }
+        return inProjQkv.forward(hiddenStates);
+    }
+
+    TensorRef projectZ(TensorRef hiddenStates) {
+        return inProjZ.forward(hiddenStates);
+    }
+
+    TensorRef projectB(TensorRef hiddenStates) {
+        return inProjB.forward(hiddenStates);
+    }
+
+    TensorRef projectA(TensorRef hiddenStates) {
+        return inProjA.forward(hiddenStates);
     }
 
     @Override

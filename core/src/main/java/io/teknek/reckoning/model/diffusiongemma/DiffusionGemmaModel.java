@@ -247,7 +247,7 @@ public final class DiffusionGemmaModel extends AbstractModel {
                         if (row.dType() == embedding.dType()) {
                             lighter.copy(row, 0, embedding, 0, embedding.shape().last());
                         } else {
-                            lighter.reshape(row, embedding);
+                            lighter.to(row, embedding);
                         }
                         return embedding;
                     } catch (RuntimeException | Error error) {

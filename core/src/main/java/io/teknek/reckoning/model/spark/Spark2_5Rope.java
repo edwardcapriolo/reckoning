@@ -129,7 +129,7 @@ public final class Spark2_5Rope implements AutoCloseable {
             try (TensorRef rotaryView = lighter.view(new RowView()
                     .source(target).columnOffset(offset).columnLength(rotaryDimension))) {
                 TensorRef working = target.dType() == DType.F32
-                        ? rotaryView : lighter.reshape(rotaryView, DType.F32);
+                        ? rotaryView : lighter.to(rotaryView, DType.F32);
                 TensorRef result = lighter.allocate(DType.F32,
                         TensorShape.of(target.shape().first(), rotaryDimension));
                 try (TensorRef rotated = rotateHalf(working)) {
@@ -146,7 +146,7 @@ public final class Spark2_5Rope implements AutoCloseable {
                     }
                 }
                 TensorRef converted = target.dType() == DType.F32
-                        ? result : lighter.reshape(result, target.dType());
+                        ? result : lighter.to(result, target.dType());
                 try {
                     for (int row = 0; row < target.shape().first(); row++) {
                         int rowOffset = row * rotaryDimension;

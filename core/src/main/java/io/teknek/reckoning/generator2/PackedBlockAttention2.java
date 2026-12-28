@@ -16,8 +16,6 @@ import io.teknek.reckoning.tensor2.ScaledSoftMax;
 import io.teknek.reckoning.tensor2.Softmax;
 import io.teknek.reckoning.tensor2.TensorRef;
 
-import java.util.Optional;
-
 /** TensorRef port of {@code PackedBlockAttention}; keep control flow mechanically aligned. */
 public final class PackedBlockAttention2 {
     public enum SoftmaxMode {
@@ -394,7 +392,7 @@ public final class PackedBlockAttention2 {
             int offset, int length) {
         Preconditions.checkArgument(softcap == null,
                 "PyTorch eager Spark softmax path does not support a softcap");
-        TensorRef lighterScores = model.getLighter().reshape(rawScores, query.dType());
+        TensorRef lighterScores = model.getLighter().to(rawScores, query.dType());
         try (lighterScores;
              TensorRef scoreWindow = model.getLighter().view(new RowView().source(lighterScores)
                      .columnOffset(offset).columnLength(length))) {
@@ -408,7 +406,7 @@ public final class PackedBlockAttention2 {
                     return probabilitiesF32;
                 }
                 try (probabilitiesF32) {
-                    return model.getLighter().reshape(probabilitiesF32, query.dType());
+                    return model.getLighter().to(probabilitiesF32, query.dType());
                 }
             }
         }
@@ -417,8 +415,8 @@ public final class PackedBlockAttention2 {
     /** Optional HF-parity conversion; intentionally isolated for A/B experiments. */
     private TensorRef quantizeScoresForSoftmax(TensorRef scores, TensorRef query, TensorRef keys) {
         if (query.dType() != DType.BF16 || keys.dType() != DType.BF16) return null;
-        try (TensorRef bf16Scores = model.getLighter().reshape(scores, DType.BF16)) {
-            return model.getLighter().reshape(bf16Scores, DType.F32);
+        try (TensorRef bf16Scores = model.getLighter().to(scores, DType.BF16)) {
+            return model.getLighter().to(bf16Scores, DType.F32);
         }
     }
 
@@ -429,7 +427,7 @@ public final class PackedBlockAttention2 {
         }
         try (Timer.Context timer = InferenceProfiler.timer(metricRegistry,
                 "packedblockattention2.probability_quantize").time()) {
-            return model.getLighter().reshape(scores, io.teknek.reckoning.DType.BF16);
+            return model.getLighter().to(scores, io.teknek.reckoning.DType.BF16);
         }
     }
 

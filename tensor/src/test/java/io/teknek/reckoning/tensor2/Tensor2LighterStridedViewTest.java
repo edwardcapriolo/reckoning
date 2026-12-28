@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class Tensor2LighterStridedViewTest {
-    @ParameterizedTest(name = "reshape+transpose view dtype={0}")
+    @ParameterizedTest(name = "to+transpose view dtype={0}")
     @MethodSource("supportedDTypes")
     void reshapeAndTransposeViewsPreserveValuesAndParentStorage(DType dType) {
         Lighter lighter = new Lighter();
@@ -27,7 +27,7 @@ class Tensor2LighterStridedViewTest {
         TensorShape reshapedShape = TensorShape.of(2, 3, 2, 32);
         try (TensorRef dense = lighter.allocate(DType.F32, sourceShape)) {
             fill(dense);
-            try (TensorRef source = lighter.reshape(dense, dType);
+            try (TensorRef source = lighter.to(dense, dType);
                  TensorRef reshaped = lighter.view(new ReshapeView().source(source).shape(reshapedShape));
                  TensorRef transposed = lighter.view(new TransposeView().source(reshaped).dimensions(1, 2))) {
                 assertEquals(TensorShape.of(2, 2, 3, 32), transposed.shape());
@@ -96,7 +96,7 @@ class Tensor2LighterStridedViewTest {
         Lighter lighter = new Lighter();
         try (TensorRef dense = lighter.allocate(DType.F32, TensorShape.of(2, 64))) {
             fill(dense);
-            try (TensorRef q4 = lighter.reshape(dense, DType.Q4);
+            try (TensorRef q4 = lighter.to(dense, DType.Q4);
                  TensorRef transposed = lighter.view(new TransposeView().source(q4).dimensions(0, 1))) {
                 assertEquals(TensorShape.of(64, 2), transposed.shape());
                 assertFalse(transposed.hasCanonicalQuantizedLayout());

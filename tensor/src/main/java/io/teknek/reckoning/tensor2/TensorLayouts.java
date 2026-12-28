@@ -30,12 +30,12 @@ final class TensorLayouts {
     }
 
     /**
-     * Computes PyTorch-style view strides. A reshape is valid only when each old contiguous
+     * Computes PyTorch-style view strides. A to is valid only when each old contiguous
      * subspace can be split/merged without changing the address order.
      */
     static int[] reshapeStrides(TensorShape oldShape, int[] oldStrides, TensorShape newShape) {
         Preconditions.checkArgument(!oldShape.isSparse() && !newShape.isSparse(),
-                "Cannot reshape a sparse tensor as a view");
+                "Cannot to a sparse tensor as a view");
         Preconditions.checkArgument(oldShape.size() == newShape.size(),
                 "Reshape view must preserve the number of elements");
         int[] oldDimensions = oldShape.shapeArray();

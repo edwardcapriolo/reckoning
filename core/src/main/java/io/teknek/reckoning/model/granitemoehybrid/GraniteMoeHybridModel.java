@@ -54,7 +54,7 @@ public class GraniteMoeHybridModel extends AbstractModel {
                                     lighter.copy(source, 0, embeddings, embeddings.shape().getOffset(row, 0),
                                             config.embeddingLength);
                                 } else {
-                                    try (TensorRef converted = lighter.reshape(source, workingDType)) {
+                                    try (TensorRef converted = lighter.to(source, workingDType)) {
                                         lighter.copy(converted, 0, embeddings, embeddings.shape().getOffset(row, 0),
                                                 config.embeddingLength);
                                     }
@@ -77,7 +77,7 @@ public class GraniteMoeHybridModel extends AbstractModel {
                             if (source.dType() == workingDType) {
                                 lighter.copy(source, 0, embedding, 0, config.embeddingLength);
                             } else {
-                                try (TensorRef converted = lighter.reshape(source, workingDType)) {
+                                try (TensorRef converted = lighter.to(source, workingDType)) {
                                     lighter.copy(converted, 0, embedding, 0, config.embeddingLength);
                                 }
                             }

@@ -40,8 +40,6 @@ public final class Qwen4MoeTextModel extends LlamaModel {
         super(inferenceType, config, weights, tokenizer, workingDType, workingQType, modelQType,
                 metricRegistry, kvBufferCacheSettings, toolCallParser, pool, tensorParallelContext,
                 tensorParallelCollectives, outputHeadQuantization, lighter);
-        throw new UnsupportedOperationException(
-                "Qwen4MoeTextModel loaded checkpoint tensors, but execution blocks are not implemented");
     }
 
     @Override
@@ -59,6 +57,8 @@ public final class Qwen4MoeTextModel extends LlamaModel {
         if (layerWeights == null) {
             layerWeights = new LinkedHashMap<>();
         }
+        Qwen4MoeTextConfig qwen4Config = (Qwen4MoeTextConfig) config;
+        TransformerBlock2[] blocks = new TransformerBlock2[config.numberOfLayers];
         IntStream.range(0, config.numberOfLayers).parallel().forEach(layerIndex -> {
             String prefix = "model.layers." + layerIndex + ".";
             Map<String, TensorRef> loaded = new LinkedHashMap<>();
@@ -72,8 +72,18 @@ public final class Qwen4MoeTextModel extends LlamaModel {
             synchronized (layerWeights) {
                 layerWeights.put(layerIndex, Map.copyOf(loaded));
             }
+
+            io.teknek.reckoning.generator2.SelfAttention2 attention = qwen4Config.isLinearAttentionLayer(layerIndex)
+                    ? new Qwen4MoeTextGatedDeltaNet(this, qwen4Config, layerIndex,
+                            loaded.get(prefix + "linear_attn.in_proj_qkv.weight"),
+                            loaded.get(prefix + "linear_attn.in_proj_z.weight"),
+                            loaded.get(prefix + "linear_attn.in_proj_b.weight"),
+                            loaded.get(prefix + "linear_attn.in_proj_a.weight"))
+                    : new Qwen4MoeTextAttention(this, qwen4Config, layerIndex);
+            blocks[layerIndex] = new Qwen4MoeTextDecoderLayer(this, qwen4Config, layerIndex,
+                    attention, new Qwen4MoeTextSparseMoeBlock(this, qwen4Config, layerIndex));
         });
-        return null;
+        return blocks;
     }
 
     public Map<Integer, Map<String, TensorRef>> layerWeights() {

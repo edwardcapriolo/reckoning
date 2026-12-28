@@ -55,7 +55,7 @@ class TorchAttentionSoftmaxTest {
                     for (int column = 0; column < 9; column++) sum += probabilities.get(row, column);
                     assertEquals(1.0f, sum, 2.0e-6f);
                 }
-                try (TensorRef cast = lighter.reshape(probabilities, DType.BF16)) {
+                try (TensorRef cast = lighter.to(probabilities, DType.BF16)) {
                     assertEquals(DType.BF16, cast.dType());
                     for (int row = 0; row < 2; row++) {
                         float sum = 0.0f;
@@ -84,7 +84,7 @@ class TorchAttentionSoftmaxTest {
                  TensorRef shifted = lighter.subtract(scores, maxima.values());
                  TensorRef expectedShifted = lighter.allocate(dtype, scores.shape());
                  TensorRef softmaxF32 = lighter.softmax(new Softmax(shifted).dim(-1).dtype(DType.F32));
-                 TensorRef probabilities = lighter.reshape(softmaxF32, dtype)) {
+                 TensorRef probabilities = lighter.to(softmaxF32, dtype)) {
                 for (int row = 0; row < rows; row++) {
                     float expectedMaximum = scores.get(row, 0);
                     int expectedIndex = 0;

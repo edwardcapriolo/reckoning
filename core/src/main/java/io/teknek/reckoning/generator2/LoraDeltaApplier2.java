@@ -22,7 +22,7 @@ final class LoraDeltaApplier2 {
         TensorRef denseInput = input;
         boolean closeDenseInput = false;
         if (input.dType() != loraA.dType()) {
-            denseInput = lighter.reshape(input, loraA.dType());
+            denseInput = lighter.to(input, loraA.dType());
             closeDenseInput = true;
         }
         try (TensorRef rankResult = model.makeDenseTensorRef(input.shape().first(), delta.rank());

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Proves that PLE slices normalize independently without a reshape or copy. */
+/** Proves that PLE slices normalize independently without a to or copy. */
 class EmbeddingGemma2PleGroupedRmsNormOperationTest {
     @Test
     void normalizesEachLayerSliceIndependently() {

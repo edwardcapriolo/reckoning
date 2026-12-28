@@ -7,7 +7,6 @@ import io.teknek.reckoning.tensor.operations.tensor2native.Tensor2Native;
 import io.teknek.reckoning.tensor.impl.FloatBufferTensor;
 import io.teknek.reckoning.tensor.impl.Q4ByteBufferTensor;
 import io.teknek.reckoning.tensor.impl.Q8ByteBufferTensor;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -246,14 +245,14 @@ class Tensor2LighterDotProductRowsFuzzTest {
         }
     }
 
-    @ParameterizedTest(name = "strict reshape slice {0}")
+    @ParameterizedTest(name = "strict to slice {0}")
     @MethodSource("strictPanamaCandidates")
     void sameDTypeReshapeUsesLogicalSliceBaseWithoutFallback(ProviderCandidate candidate, GemmKernel kernel) {
         Lighter actual = new Lighter(new MetricRegistry(), Map.of(candidate.kind(), candidate.operations().get()));
         try (TensorRef parent = actual.allocate(DType.F32, TensorShape.of(3, 64));
              TensorRef slice = parent.slice(2)) {
             fill(parent, 911);
-            try (TensorRef reshaped = actual.reshape(slice, DType.F32)) {
+            try (TensorRef reshaped = actual.to(slice, DType.F32)) {
                 for (int column = 0; column < 64; column++) {
                     assertEquals(parent.get(2, column), reshaped.get(0, column), 0.0f,
                             candidate.name() + " column=" + column);
@@ -319,7 +318,7 @@ class Tensor2LighterDotProductRowsFuzzTest {
         Lighter actual = candidate.lighter();
         try (TensorRef input = actual.allocate(DType.F32, TensorShape.of(4, 2048));
              TensorRef denseWeights = actual.allocate(DType.F32, TensorShape.of(256, 2048));
-             TensorRef weights = actual.reshape(denseWeights, DType.Q4);
+             TensorRef weights = actual.to(denseWeights, DType.Q4);
              TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(4, 256));
              TensorRef actualOutput = actual.allocate(DType.F32, TensorShape.of(4, 256))) {
             fill(input, 417);
@@ -395,7 +394,7 @@ class Tensor2LighterDotProductRowsFuzzTest {
         int chunkSize = 64;
         Lighter quantizer = new Lighter(new MetricRegistry(), Map.of(TensorProviderKind.PANAMA, new PanamaOps()));
         try (TensorRef denseInput = actual.allocate(DType.F32, TensorShape.of(1, embeddingLength));
-             TensorRef input = quantizer.reshape(denseInput, DType.I8);
+             TensorRef input = quantizer.to(denseInput, DType.I8);
              Q4ByteBufferTensor denseWeights = q4Weights(attentionLength, embeddingLength, 41);
              TensorRef weights = TensorRef.borrowed(denseWeights);
              TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(1, attentionLength));
@@ -429,7 +428,7 @@ class Tensor2LighterDotProductRowsFuzzTest {
     private static void assertProjectionShape(Lighter expected, Lighter actual, Lighter quantizer, int rows, int inputColumns,
             int outputColumns, int seed, String label, GemmKernel kernel) {
         try (TensorRef denseInput = actual.allocate(DType.F32, TensorShape.of(rows, inputColumns));
-             TensorRef input = quantizer.reshape(denseInput, DType.I8);
+             TensorRef input = quantizer.to(denseInput, DType.I8);
              Q4ByteBufferTensor denseWeights = q4Weights(outputColumns, inputColumns, seed + 11);
              TensorRef weights = TensorRef.borrowed(denseWeights);
              TensorRef expectedOutput = expected.allocate(DType.F32, TensorShape.of(rows, outputColumns));
@@ -457,8 +456,8 @@ class Tensor2LighterDotProductRowsFuzzTest {
         int columns = 32;
         try (TensorRef denseBatch = quantizer.allocate(DType.F32, TensorShape.of(rows, columns));
              TensorRef denseSingle = quantizer.allocate(DType.F32, TensorShape.of(1, columns));
-             TensorRef batchInput = quantizer.reshape(denseBatch, DType.I8);
-             TensorRef singleInput = quantizer.reshape(denseSingle, DType.I8);
+             TensorRef batchInput = quantizer.to(denseBatch, DType.I8);
+             TensorRef singleInput = quantizer.to(denseSingle, DType.I8);
              Q4ByteBufferTensor denseWeights = q4Weights(columns, columns, 12_341);
              TensorRef weights = TensorRef.borrowed(denseWeights);
              TensorRef expectedBatch = expected.allocate(DType.F32, TensorShape.of(rows, columns));
@@ -744,7 +743,7 @@ class Tensor2LighterDotProductRowsFuzzTest {
     private static TensorRef quantizedInput(TensorRef dense, int seed) {
         fill(dense, seed);
         Lighter quantizer = new Lighter(new MetricRegistry(), Map.of(TensorProviderKind.PANAMA, new PanamaOps()));
-        return quantizer.reshape(dense, DType.I8);
+        return quantizer.to(dense, DType.I8);
     }
 
     private static Q8ByteBufferTensor q8Weights(int rows, int columns, int seed) {

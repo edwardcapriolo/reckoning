@@ -88,7 +88,7 @@ class MyModel extends Spark2_5Model {
                     if (row.dType() == embedding.dType()) {
                         lighter.copy(row, 0, embedding, 0, config.embeddingLength);
                     } else {
-                        lighter.reshape(row, embedding);
+                        lighter.to(row, embedding);
                     }
                     return embedding;
                 }

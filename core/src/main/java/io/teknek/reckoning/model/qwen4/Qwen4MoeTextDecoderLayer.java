@@ -3,7 +3,6 @@ package io.teknek.reckoning.model.qwen4;
 import io.teknek.reckoning.generator.ForwardPhase;
 import io.teknek.reckoning.generator2.FeedForward2;
 import io.teknek.reckoning.generator2.ForwardContext;
-import io.teknek.reckoning.generator2.LayerNorm2;
 import io.teknek.reckoning.generator2.SelfAttention2;
 import io.teknek.reckoning.generator2.TransformerBlock2;
 import io.teknek.reckoning.tensor.kv.KvCacheSession;
@@ -28,10 +27,9 @@ public final class Qwen4MoeTextDecoderLayer extends TransformerBlock2 {
     private final FeedForward2 qwen4Mlp;
 
     public Qwen4MoeTextDecoderLayer(AbstractModel model, Qwen4MoeTextConfig config, int layerIndex,
-            LayerNorm2 inputNorm, SelfAttention2 attention, LayerNorm2 postAttentionNorm,
-            FeedForward2 mlp) {
-        super(model, layerIndex, Optional.of(inputNorm), attention, Optional.empty(),
-                Optional.of(postAttentionNorm), mlp, Optional.empty(), Optional.empty());
+            SelfAttention2 attention, FeedForward2 mlp) {
+        super(model, layerIndex, Optional.empty(), attention, Optional.empty(),
+                Optional.empty(), mlp, Optional.empty(), Optional.empty());
         this.config = java.util.Objects.requireNonNull(config, "config");
         this.layerIndex = layerIndex;
         this.qwen4Attention = java.util.Objects.requireNonNull(attention, "attention");

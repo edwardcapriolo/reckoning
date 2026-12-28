@@ -55,7 +55,7 @@ final class Gemma4MoeFeedForward2 implements FeedForward2 {
         TensorRef routerScale2 = lighter.allocate(routerScale.dType(),
                 io.teknek.reckoning.tensor.TensorShape.of(1, config.embeddingLength));
         try {
-            lighter.reshape(input, normalized);
+            lighter.to(input, normalized);
             lighter.copy(routerScale, 0, routerScale2, 0, config.embeddingLength);
             ops.groupedRmsNormInPlace(normalized, 1, config.embeddingLength, config.layerNormEps, routerScale2);
             ops.multiplyInPlace(new MultiplyInPlace((float) Math.pow(config.embeddingLength, -0.5f))

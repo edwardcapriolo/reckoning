@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 
 import io.teknek.reckoning.CausualWhisperer;
@@ -34,8 +33,6 @@ import io.teknek.reckoning.math.ActivationFunction;
 import io.teknek.reckoning.math.VectorMath;
 import io.teknek.reckoning.math.VectorMathUtils;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
-import io.teknek.reckoning.model.tensorparallel.StaticTensorParallelContext;
-import io.teknek.reckoning.model.tensorparallel.SingleRankTensorParallelCollectives;
 import io.teknek.reckoning.model.tensorparallel.GossipParallelMembership;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelCollectives;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelContext;
@@ -46,7 +43,6 @@ import io.teknek.reckoning.safetensors.LoraLayerDelta;
 import io.teknek.reckoning.safetensors.ResolvedLoraAdapter;
 import io.teknek.reckoning.safetensors.WeightLoader;
 import io.teknek.reckoning.tensor2.TensorRef;
-import io.teknek.reckoning.tensor2.TensorRefBackedTensor;
 import io.teknek.reckoning.safetensors.fetch.LoraAdapterModelFetcher;
 import io.teknek.reckoning.safetensors.prompt.PromptContext;
 import io.teknek.reckoning.safetensors.prompt.PromptSupport;
@@ -65,7 +61,6 @@ import io.teknek.reckoning.tensor2.CompositeOps;
 import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.generator2.LayerDebugStages;
 import io.teknek.reckoning.tensor2.ScaledSoftMax;
-import io.teknek.reckoning.tensor2.TensorRef;
 import io.teknek.reckoning.tensorlib.PlannedTensorRef;
 import io.teknek.reckoning.tensorlib.TensorPlan;
 import io.teknek.reckoning.tensorlib.TensorPlanAdaptiveSplitTuner;
@@ -1463,7 +1458,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
             return new TensorRefLease(t, false);
         }
         InferenceProfiler.counter(metricRegistry, counterPrefix + ".copy_or_quantize").inc();
-        return new TensorRefLease(lighter.reshape(t, workingQType), true);
+        return new TensorRefLease(lighter.to(t, workingQType), true);
     }
 
     public record TensorRefLease(TensorRef tensor, boolean owned) implements AutoCloseable {
@@ -1857,7 +1852,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
             return ref;
         }
         if (lighter.shouldQuantizeForEfficiency(ref, qType)) {
-            TensorRef quantized = lighter.reshape(ref, qType);
+            TensorRef quantized = lighter.to(ref, qType);
             ref.close();
             return quantized;
         }

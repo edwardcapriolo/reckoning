@@ -119,7 +119,7 @@ public class Lighter {
         return source.columnView(operation.columnOffset(), operation.columnLength());
     }
 
-    /** Creates a zero-copy reshape view when the source strides permit the requested shape. */
+    /** Creates a zero-copy to view when the source strides permit the requested shape. */
     public TensorRef view(ReshapeView operation) {
         Objects.requireNonNull(operation, "operation");
         TensorRef source = Objects.requireNonNull(operation.source(), "source");
@@ -503,19 +503,19 @@ public class Lighter {
      * Converts {@code input} into a newly allocated tensor of {@code outputDType}.
      *
      * <p>This is a convenience method, not an in-place conversion. Hot paths should generally
-     * allocate their final destination and use {@link #reshape(TensorRef, TensorRef)} to avoid an
+     * allocate their final destination and use {@link #to(TensorRef, TensorRef)} to avoid an
      * intermediate tensor and a subsequent copy.</p>
      */
-    public TensorRef reshape(TensorRef input, DType outputDType) {
-        return reshape(input, outputDType, Threading.NONE);
+    public TensorRef to(TensorRef input, DType outputDType) {
+        return to(input, outputDType, Threading.NONE);
     }
 
-    public TensorRef reshape(TensorRef input, DType outputDType, Threading threading) {
+    public TensorRef to(TensorRef input, DType outputDType, Threading threading) {
         Preconditions.checkArgument(input != null, "Input tensor must be set");
         Preconditions.checkArgument(outputDType != null, "Output dtype must be set");
         TensorRef output = allocate(outputDType, input.shape(), input.device());
         try {
-            reshape(input, output, threading);
+            to(input, output, threading);
             return output;
         } catch (RuntimeException e) {
             output.close();
@@ -528,13 +528,13 @@ public class Lighter {
      *
      * <p>Prefer this overload when the destination is already known, especially in model
      * execution loops. It avoids the intermediate allocation performed by
-     * {@link #reshape(TensorRef, DType)}.</p>
+     * {@link #to(TensorRef, DType)}.</p>
      */
-    public void reshape(TensorRef input, TensorRef output) {
-        reshape(input, output, Threading.NONE);
+    public void to(TensorRef input, TensorRef output) {
+        to(input, output, Threading.NONE);
     }
 
-    public void reshape(TensorRef input, TensorRef output, Threading threading) {
+    public void to(TensorRef input, TensorRef output, Threading threading) {
         Preconditions.checkArgument(input != null, "Input tensor must be set");
         Preconditions.checkArgument(output != null, "Output tensor must be set");
         Preconditions.checkArgument(input.shape().equals(output.shape()), "Input and output shapes must match");
@@ -545,19 +545,19 @@ public class Lighter {
             metricTags.put("input_type", input.dType().name());
             metricTags.put("output_type", output.dType().name());
 
-            Timer timer = metricRegistry.timer(new MetricName("tensor2.reshape.time", metricTags));
+            Timer timer = metricRegistry.timer(new MetricName("tensor2.to.time", metricTags));
             long startNanos = System.nanoTime();
             Either<OpSupport, Void> result = entry.getValue().reshape(input, output, threading);
             if (result.isRight()) {
-                metricRegistry.meter(new MetricName("tensor2.reshape", metricTags)).mark();
+                metricRegistry.meter(new MetricName("tensor2.to", metricTags)).mark();
                 timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
-                observe("reshape", entry.getKey(), true, output.dType(), input.dType(), null, Map.of());
+                observe("to", entry.getKey(), true, output.dType(), input.dType(), null, Map.of());
                 return;
             }
-            metricRegistry.meter(new MetricName("tensor2.reshape.unsupported", metricTags)).mark();
-            observe("reshape", entry.getKey(), false, output.dType(), input.dType(), null, Map.of());
+            metricRegistry.meter(new MetricName("tensor2.to.unsupported", metricTags)).mark();
+            observe("to", entry.getKey(), false, output.dType(), input.dType(), null, Map.of());
         }
-        throw new IllegalStateException("No tensor operations support reshape from " + input.dType() + " to "
+        throw new IllegalStateException("No tensor operations support to from " + input.dType() + " to "
                 + output.dType());
     }
 

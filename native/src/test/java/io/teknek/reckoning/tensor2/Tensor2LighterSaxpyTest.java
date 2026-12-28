@@ -94,11 +94,11 @@ class Tensor2LighterSaxpyTest {
             fill(dense, legacyX);
             fill(expected, legacyExpected);
             assertEquals(legacyX.get(0, 0), dense.get(0, 0), 0.0f);
-            try (TensorRef x = actual.reshape(dense, DType.BF16)) {
+            try (TensorRef x = actual.to(dense, DType.BF16)) {
                 assertEquals(DType.BF16, x.dType());
                 for (int column = 0; column < legacyX.shape().last(); column++) {
                     assertEquals(bf16X.get(0, column), x.get(0, column), 1.0e-3f,
-                            "BF16 reshape column=" + column);
+                            "BF16 to column=" + column);
                 }
                 for (int column = 0; column < c.length(); column++) {
                     int xColumn = c.xOffset() + column;
@@ -128,12 +128,12 @@ class Tensor2LighterSaxpyTest {
             fill(dense, legacyX);
             fill(expected, legacyExpected);
             assertEquals(legacyX.get(0, 0), dense.get(0, 0), 0.0f);
-            try (TensorRef x = actual.reshape(dense, DType.BF16)) {
+            try (TensorRef x = actual.to(dense, DType.BF16)) {
                 assertEquals(DType.BF16, x.dType());
                 for (int row = 0; row < legacyX.shape().first(); row++) {
                     for (int column = 0; column < legacyX.shape().last(); column++) {
                         assertEquals(bf16X.get(row, column), x.get(row, column), 1.0e-3f,
-                                "BF16 reshape row=" + row + " column=" + column);
+                                "BF16 to row=" + row + " column=" + column);
                     }
                 }
                 for (int row = 0; row < c.batchSize(); row++) {
@@ -179,9 +179,9 @@ class Tensor2LighterSaxpyTest {
                                     + factor * xReference.get(c.xRowOffset() + row, xColumn), 0, yColumn);
                 }
             }
-            try (TensorRef alpha = actual.reshape(alphaF32, DType.BF16);
-                 TensorRef x = actual.reshape(xF32, DType.BF16);
-                 TensorRef y = actual.reshape(yF32, DType.BF16)) {
+            try (TensorRef alpha = actual.to(alphaF32, DType.BF16);
+                 TensorRef x = actual.to(xF32, DType.BF16);
+                 TensorRef y = actual.to(yF32, DType.BF16)) {
                 actual.saxpy(alpha, x, y, c.xOffset(), c.yOffset(), c.length(), c.alphaOffset(),
                         c.xRowOffset(), c.batchSize());
                 for (int column = 0; column < expected.shape().last(); column++) {

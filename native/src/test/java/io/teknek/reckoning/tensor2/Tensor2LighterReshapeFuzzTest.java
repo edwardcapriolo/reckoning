@@ -37,8 +37,8 @@ class Tensor2LighterReshapeFuzzTest {
                     }
                 }
             }
-            lighter.reshape(sourceRow, destinationRow);
-            try (TensorRef expectedI8 = lighter.reshape(expected, DType.I8)) {
+            lighter.to(sourceRow, destinationRow);
+            try (TensorRef expectedI8 = lighter.to(expected, DType.I8)) {
                 for (int block = 0; block < 32 / Q8Layout.BLOCK_SIZE; block++) {
                     assertEquals(expectedI8.sidecar("q8.scale").get(0, block),
                             destination.sidecar("q8.scale").get(2, block), 0.0f, "block=" + block);
@@ -62,8 +62,8 @@ class Tensor2LighterReshapeFuzzTest {
                 batch.set(value, 4, column);
                 single.set(value, 0, column);
             }
-            try (TensorRef batchI8 = lighter.reshape(batch, DType.I8);
-                 TensorRef singleI8 = lighter.reshape(single, DType.I8)) {
+            try (TensorRef batchI8 = lighter.to(batch, DType.I8);
+                 TensorRef singleI8 = lighter.to(single, DType.I8)) {
                 TensorRef batchScale = batchI8.sidecar("q8.scale");
                 TensorRef singleScale = singleI8.sidecar("q8.scale");
                 for (int column = 0; column < columns; column++) {
@@ -83,7 +83,7 @@ class Tensor2LighterReshapeFuzzTest {
              TensorRef input = lighter.allocate(DType.F32, TensorShape.of(c.rows(), c.columns()));
              Q8ByteBufferTensor legacy = new Q8ByteBufferTensor(dense)) {
             copy(dense, input);
-            try (TensorRef actual = lighter.reshape(input, DType.I8)) {
+            try (TensorRef actual = lighter.to(input, DType.I8)) {
                 I8Tensor tensor = (I8Tensor) actual.underlying();
                 TensorRef scale = Q8Layout.scale(actual);
                 for (int row = 0; row < c.rows(); row++) {
@@ -111,7 +111,7 @@ class Tensor2LighterReshapeFuzzTest {
              TensorRef input = lighter.allocate(DType.F32, TensorShape.of(c.rows(), c.columns()));
              BFloat16BufferTensor legacy = new BFloat16BufferTensor(dense)) {
             copy(dense, input);
-            try (TensorRef actual = lighter.reshape(input, DType.BF16)) {
+            try (TensorRef actual = lighter.to(input, DType.BF16)) {
                 for (int row = 0; row < c.rows(); row++) {
                     for (int column = 0; column < c.columns(); column++) {
                         assertEquals(legacy.get(row, column), actual.get(row, column), 1.0e-6f,
@@ -130,7 +130,7 @@ class Tensor2LighterReshapeFuzzTest {
              TensorRef input = lighter.allocate(DType.F32, TensorShape.of(c.rows(), c.columns()));
              Q4ByteBufferTensor legacy = new Q4ByteBufferTensor(dense)) {
             copy(dense, input);
-            try (TensorRef actual = lighter.reshape(input, DType.Q4)) {
+            try (TensorRef actual = lighter.to(input, DType.Q4)) {
                 Q4Tensor tensor = (Q4Tensor) actual.underlying();
                 TensorRef scale = Q4Layout.scale(actual);
                 int payloadBytes = c.rows() * c.columns() / 2;

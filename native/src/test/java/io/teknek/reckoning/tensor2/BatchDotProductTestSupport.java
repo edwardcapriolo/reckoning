@@ -307,12 +307,12 @@ final class BatchDotProductTestSupport {
              TensorRef input = storage.allocate(DType.F32, TensorShape.of(1, 64))) {
             fill(denseWeights, 3701);
             fill(input, 3702);
-            try (TensorRef q4Weights = storage.reshape(denseWeights, DType.Q4);
-                  TensorRef q4HeadLayout = storage.view(new ReshapeView().source(q4Weights)
+            try (TensorRef q4Weights = storage.to(denseWeights, DType.Q4);
+                 TensorRef q4HeadLayout = storage.view(new ReshapeView().source(q4Weights)
                           .shape(TensorShape.of(2, 3, 64)));
-                  TensorRef q4Transposed = storage.view(new TransposeView().source(q4HeadLayout)
+                 TensorRef q4Transposed = storage.view(new TransposeView().source(q4HeadLayout)
                           .dimensions(0, 1));
-                  TensorRef q4Rows = q4Transposed.slice(1)) {
+                 TensorRef q4Rows = q4Transposed.slice(1)) {
                 Lighter oracle = naiveOnly();
                 try (TensorRef cpuExpected = oracle.allocate(DType.F32, TensorShape.of(1, 2))) {
                     oracle.batchDotProduct(new BatchDotProduct()
@@ -325,7 +325,7 @@ final class BatchDotProductTestSupport {
                                 denseRowsF32.set(q4Rows.get(row, column), row, column);
                             }
                         }
-                        try (TensorRef denseRowsQ4 = storage.reshape(denseRowsF32, DType.Q4);
+                        try (TensorRef denseRowsQ4 = storage.to(denseRowsF32, DType.Q4);
                              TensorRef cpuDenseExpected = oracle.allocate(DType.F32, TensorShape.of(1, 2))) {
                             oracle.batchDotProduct(new BatchDotProduct()
                                     .result(cpuDenseExpected).a(input).b(denseRowsQ4)
@@ -504,7 +504,7 @@ final class BatchDotProductTestSupport {
         if (dType == DType.F32) {
             return dense;
         }
-        TensorRef converted = lighter.reshape(dense, dType);
+        TensorRef converted = lighter.to(dense, dType);
         dense.close();
         return converted;
     }
@@ -526,7 +526,7 @@ final class BatchDotProductTestSupport {
                 dense.set(BatchDotProductFuzzCases.inputValue(row, column, seed), row, column);
             }
         }
-        TensorRef converted = lighter.reshape(dense, dType);
+        TensorRef converted = lighter.to(dense, dType);
         dense.close();
         return converted;
     }

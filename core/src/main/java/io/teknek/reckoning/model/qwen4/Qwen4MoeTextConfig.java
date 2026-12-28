@@ -17,6 +17,7 @@ import java.util.Map;
  * have different configuration and execution contracts.</p>
  */
 public class Qwen4MoeTextConfig extends Config {
+    public static final String LINEAR_ATTENTION = "linear_attention";
     public final boolean attentionBias;
     public final float attentionDropout;
     public final int fullAttentionInterval;
@@ -177,7 +178,7 @@ public class Qwen4MoeTextConfig extends Config {
     }
 
     public boolean isLinearAttentionLayer(int layerIndex) {
-        return "linear_attention".equals(layerTypes.get(layerIndex));
+        return LINEAR_ATTENTION.equals(layerTypes.get(layerIndex));
     }
 
     public boolean isFullAttentionLayer(int layerIndex) {
@@ -192,7 +193,7 @@ public class Qwen4MoeTextConfig extends Config {
     private static List<String> defaultLayerTypes(int layers, int fullAttentionInterval) {
         List<String> result = new ArrayList<>(layers);
         for (int i = 0; i < layers; i++) {
-            result.add((i + 1) % fullAttentionInterval == 0 ? "full_attention" : "linear_attention");
+            result.add((i + 1) % fullAttentionInterval == 0 ? "full_attention" : LINEAR_ATTENTION);
         }
         return List.copyOf(result);
     }

@@ -115,13 +115,13 @@ class Tensor2LighterStridedViewProviderTest {
                     dense.set(((row * 31 + column * 5) % 113 - 56) / 40.0f, row, column);
                 }
             }
-            try (TensorRef packedWeights = storage.reshape(dense, DType.Q4);
+            try (TensorRef packedWeights = storage.to(dense, DType.Q4);
                  TensorRef weights = storage.view(new ReshapeView().source(packedWeights)
                          .shape(TensorShape.of(2, 3, 64)));
-                  TensorRef transposed = storage.view(new TransposeView().source(weights).dimensions(0, 1));
-                  TensorRef selectedSequence = transposed.slice(1);
-                  TensorRef input = storage.allocate(DType.F32, TensorShape.of(1, 64));
-                  TensorRef output = storage.allocate(DType.F32, TensorShape.of(1, 2))) {
+                 TensorRef transposed = storage.view(new TransposeView().source(weights).dimensions(0, 1));
+                 TensorRef selectedSequence = transposed.slice(1);
+                 TensorRef input = storage.allocate(DType.F32, TensorShape.of(1, 64));
+                 TensorRef output = storage.allocate(DType.F32, TensorShape.of(1, 2))) {
                 for (int column = 0; column < 64; column++) {
                     input.set((column % 19 - 9) / 11.0f, 0, column);
                 }

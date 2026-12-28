@@ -152,7 +152,7 @@ public final class EmbeddingGemma2EncoderLayerOperation {
             }
             GemmDit.dotProductRows(lighter, tuner, "embeddinggemma2.attention.output", projectedAttention,
                     attentionOutput, outputWeight, 0, 0, queryHeads * headWidth, 0, hiddenSize, 0);
-            try (TensorRef projectedAttentionBf16 = lighter.reshape(projectedAttention, DType.BF16,
+            try (TensorRef projectedAttentionBf16 = lighter.to(projectedAttention, DType.BF16,
                     io.teknek.reckoning.tensor2.Threading.PROVIDER)) {
                 rmsNorm.apply(normalizedAttention, projectedAttentionBf16, postAttentionNormWeight, lighter);
                 new CompositeOps(lighter).addResidual(normalizedAttention, input, 1.0f);

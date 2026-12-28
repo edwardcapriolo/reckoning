@@ -5,7 +5,6 @@ import io.dropwizard.metrics5.MetricRegistry;
 import io.dropwizard.metrics5.Timer;
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.InferenceProfiler;
-import io.teknek.reckoning.DType;
 import io.teknek.reckoning.tensor.TensorShape;
 import io.teknek.reckoning.tensor.kv.CacheExecutionMode;
 import io.teknek.reckoning.tensor.kv.AttentionPattern;
@@ -16,7 +15,6 @@ import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.tensor2.BatchDotProduct;
 import io.teknek.reckoning.tensor2.TensorRef;
 import io.teknek.reckoning.tensorlib.TensorPlan;
-import io.teknek.reckoning.safetensors.LoraLayerDelta;
 import io.teknek.reckoning.generator.ForwardPhase;
 
 import java.util.List;
@@ -292,7 +290,7 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
             }
             return;
         }
-        try (TensorRef converted = lighter.reshape(source, destination.dType())) {
+        try (TensorRef converted = lighter.to(source, destination.dType())) {
             for (int row = 0; row < converted.shape().first(); row++) {
                 copyRow(converted, row, destination, destinationRowStart + row, converted.shape().last());
             }
@@ -463,7 +461,7 @@ public abstract class KvCacheSelfAttention2 extends BaseCausalSelfAttention2 {
             if (attended.dType() != model.getWorkingQType()) {
                 InferenceProfiler.counter(metricRegistry,
                         "causalselfattention.maybe_quantize.output_projection.copy_or_quantize").inc();
-                projectionInput = lighter.reshape(attended, model.getWorkingQType());
+                projectionInput = lighter.to(attended, model.getWorkingQType());
                 closeProjectionInput = true;
             } else {
                 InferenceProfiler.counter(metricRegistry,
