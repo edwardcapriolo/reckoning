@@ -36,6 +36,8 @@ import io.teknek.reckoning.model.qwen3.Qwen3Config;
 import io.teknek.reckoning.model.qwen3.Qwen3Model;
 import io.teknek.reckoning.model.qwen3.Qwen3MoeConfig;
 import io.teknek.reckoning.model.qwen3.Qwen3MoeModel;
+import io.teknek.reckoning.model.qwen4.Qwen4MoeTextConfig;
+import io.teknek.reckoning.model.qwen4.Qwen4MoeTextModel;
 import io.teknek.reckoning.model.spark.Spark2_5Config;
 import io.teknek.reckoning.model.spark.Spark2_5Model;
 import io.teknek.reckoning.model.tensorparallel.StaticTensorParallelContext;
@@ -756,6 +758,7 @@ public class AutoModelForCausaLm {
                 case "QWEN2" -> JsonUtils.om.readValue(configFile, Qwen2Config.class);
                 case "QWEN3" -> JsonUtils.om.readValue(configFile, Qwen3Config.class);
                 case "QWEN3_MOE" -> JsonUtils.om.readValue(configFile, Qwen3MoeConfig.class);
+                case "QWEN4_MOE_TEXT" -> JsonUtils.om.readValue(configFile, Qwen4MoeTextConfig.class);
                 case "GEMMA2" -> JsonUtils.om.readValue(configFile, Gemma2Config.class);
                 case "GEMMA4" -> JsonUtils.om.readValue(configFile, Gemma4Config.class);
                 case "GEMMA3_TEXT" -> JsonUtils.om.readValue(configFile, Gemma3Config.class);
@@ -790,6 +793,9 @@ public class AutoModelForCausaLm {
                 case "QWEN3_MOE" -> new Qwen3MoeModel(inferenceType, config, weightLoader, tokenizer, workingMem, workingQuant,
                         effectiveModelQType, mr, settings, toolCallParser, pool, tensorParallelContext,
                         tensorParallelCollectives, outputHeadQuantization, lighter);
+                case "QWEN4_MOE_TEXT" -> new Qwen4MoeTextModel(inferenceType, config, weightLoader, tokenizer,
+                        workingMem, workingQuant, effectiveModelQType, mr, settings, toolCallParser, pool,
+                        tensorParallelContext, tensorParallelCollectives, outputHeadQuantization, lighter);
                 case "GEMMA2" -> new Gemma2Model(inferenceType, config, weightLoader,
                         tokenizer, workingMem, workingQuant, effectiveModelQType, mr, settings,
                         toolCallParser, pool, tensorParallelContext, tensorParallelCollectives, outputHeadQuantization,

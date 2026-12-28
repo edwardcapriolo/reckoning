@@ -1,6 +1,7 @@
 package io.teknek.reckoning.model.qwen4;
 
 import io.teknek.reckoning.JsonUtils;
+import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -37,8 +38,7 @@ class Qwen4MoeTextConfigTest {
     @Test
     void defaultsLayerPatternAndQwen4SpecificWidths() throws Exception {
         Qwen4MoeTextConfig config = JsonUtils.om.readValue(PROFUNDAL_CONFIG
-                .replace("\"layer_types\": [\"linear_attention\", \"linear_attention\", \"linear_attention\", \"full_attention\"]", "\"layer_types\": null")
-                .replace("\"num_hidden_layers\": 4", "\"num_hidden_layers\": 8"), Qwen4MoeTextConfig.class);
+                .replace("\"num_hidden_layers\": 40", "\"num_hidden_layers\": 8"), Qwen4MoeTextConfig.class);
 
         assertEquals(List.of("linear_attention", "linear_attention", "linear_attention", "full_attention",
                         "linear_attention", "linear_attention", "linear_attention", "full_attention"),
@@ -51,8 +51,13 @@ class Qwen4MoeTextConfigTest {
 
     @Test
     void rejectsLayerTypeCountThatDoesNotMatchLayerCount() {
-        assertThrows(IllegalArgumentException.class, () -> JsonUtils.om.readValue(PROFUNDAL_CONFIG
-                .replace("\"num_hidden_layers\": 4", "\"num_hidden_layers\": 5"), Qwen4MoeTextConfig.class));
+        ValueInstantiationException failure = assertThrows(ValueInstantiationException.class,
+                () -> JsonUtils.om.readValue(PROFUNDAL_CONFIG
+                        .replace("\"layer_types\": null",
+                                "\"layer_types\": [\"linear_attention\", \"linear_attention\", "
+                                        + "\"linear_attention\", \"full_attention\"]")
+                        .replace("\"num_hidden_layers\": 40", "\"num_hidden_layers\": 5"), Qwen4MoeTextConfig.class));
+        assertTrue(failure.getCause() instanceof IllegalArgumentException);
     }
 
     private static final String PROFUNDAL_CONFIG = """
@@ -73,7 +78,7 @@ class Qwen4MoeTextConfigTest {
               "indexer_head_dim": 128,
               "indexer_kv_heads": 1,
               "indexer_n_heads": 4,
-              "layer_types": ["linear_attention", "linear_attention", "linear_attention", "full_attention"],
+              "layer_types": null,
               "linear_conv_kernel_dim": 4,
               "linear_key_head_dim": 128,
               "linear_num_key_heads": 16,
@@ -90,7 +95,7 @@ class Qwen4MoeTextConfigTest {
               "num_attention_heads": 16,
               "num_experts": 32,
               "num_experts_per_tok": 32,
-              "num_hidden_layers": 4,
+              "num_hidden_layers": 40,
               "num_key_value_heads": 2,
               "output_gate_type": "sigmoid",
               "output_router_logits": false,
