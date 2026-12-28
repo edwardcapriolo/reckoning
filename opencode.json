@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "jetbrains": {
+      "type": "remote",
+      "url": "http://host.docker.internal:64342/sse",
+      "headers": {
+        "Host": "127.0.0.1:64342",
+        "Origin": "http://127.0.0.1:64342",
+        "Accept": "text/event-stream"
+      }
+    }
+  }
+}

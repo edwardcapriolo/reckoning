@@ -3,6 +3,10 @@ package io.teknek.reckoning.tensor2;
 import io.teknek.dysfx.Either;
 
 public interface TensorOps {
+       default Either<OpSupport, Void> conv1d(Conv1D operation) {
+            return Either.Left(OpSupport.Unsupported);
+       }
+
       default Either<OpSupport, Void> sigmoid(TensorRef target) {
            return Either.Left(OpSupport.Unsupported);
       }

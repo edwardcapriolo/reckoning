@@ -33,6 +33,244 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     }
 
     @Override
+    public Either<OpSupport, Void> conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef input = operation.input();
+        TensorRef weight = operation.weight();
+        TensorRef output = operation.output();
+        if (!"cpu".equals(input.device()) || input.dType() != DType.F32
+                || weight.dType() != DType.F32 || output.dType() != DType.F32
+                || input.shape().isSparse() || weight.shape().isSparse() || output.shape().isSparse()
+                || !input.isContiguous() || !weight.isContiguous() || !output.isContiguous()) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        if (operation.groups() == 1) {
+            return conv1dDenseF32(operation);
+        }
+        int batch = input.shape().dim(0);
+        int inputChannels = input.shape().dim(1);
+        int inputLength = input.shape().dim(2);
+        int outputChannels = weight.shape().dim(0);
+        int kernel = weight.shape().dim(2);
+        int outputLength = output.shape().dim(2);
+        int groups = operation.groups();
+        int inputChannelsPerGroup = inputChannels / groups;
+        int outputChannelsPerGroup = outputChannels / groups;
+        TensorRef bias = operation.bias().orElse(null);
+        int inputTimeStride = input.stride(2);
+        int weightKernelStride = weight.stride(2);
+        for (int b = 0; b < batch; b++) {
+            for (int outputChannel = 0; outputChannel < outputChannels; outputChannel++) {
+                int group = outputChannel / outputChannelsPerGroup;
+                for (int outputTime = 0; outputTime < outputLength; outputTime++) {
+                    float sum = bias == null ? 0.0f : bias.get(0, outputChannel);
+                    int inputStart = outputTime * operation.stride() - operation.padding();
+                    boolean fullyInside = inputStart >= 0
+                            && inputStart + (kernel - 1) * operation.dilation() < inputLength
+                            && operation.dilation() == 1;
+                    for (int inputChannel = 0; inputChannel < inputChannelsPerGroup; inputChannel++) {
+                        int sourceChannel = group * inputChannelsPerGroup + inputChannel;
+                        if (fullyInside) {
+                            long inputOffset = input.memorySegmentOffset(input.storageElementOffset(
+                                    b, sourceChannel, inputStart));
+                            long weightOffset = weight.memorySegmentOffset(weight.storageElementOffset(
+                                    outputChannel, inputChannel, 0));
+                            FloatVector accumulator = FloatVector.zero(F32_SPECIES);
+                            int kernelVectorEnd = F32_SPECIES.loopBound(kernel);
+                            int kernelIndex = 0;
+                            for (; kernelIndex < kernelVectorEnd; kernelIndex += F32_SPECIES.length()) {
+                                FloatVector inputValues = FloatVector.fromMemorySegment(F32_SPECIES,
+                                        input.memorySegment(), inputOffset + (long) kernelIndex * inputTimeStride * 4L,
+                                        ByteOrder.LITTLE_ENDIAN);
+                                FloatVector weightValues = FloatVector.fromMemorySegment(F32_SPECIES,
+                                        weight.memorySegment(), weightOffset + (long) kernelIndex * weightKernelStride * 4L,
+                                        ByteOrder.LITTLE_ENDIAN);
+                                accumulator = accumulator.add(inputValues.mul(weightValues));
+                            }
+                            sum += accumulator.reduceLanes(VectorOperators.ADD);
+                            for (; kernelIndex < kernel; kernelIndex++) {
+                                sum += input.get(b, sourceChannel, inputStart + kernelIndex)
+                                        * weight.get(outputChannel, inputChannel, kernelIndex);
+                            }
+                        } else {
+                            for (int kernelIndex = 0; kernelIndex < kernel; kernelIndex++) {
+                                int sourceTime = inputStart + kernelIndex * operation.dilation();
+                                if (sourceTime >= 0 && sourceTime < inputLength) {
+                                    sum += input.get(b, sourceChannel, sourceTime)
+                                            * weight.get(outputChannel, inputChannel, kernelIndex);
+                                }
+                            }
+                        }
+                    }
+                    output.set(sum, b, outputChannel, outputTime);
+                }
+            }
+        }
+        return Either.Right(null);
+    }
+
+    /** Lowers dense Conv1D to the provider's optimized batch GEMM path. */
+    private Either<OpSupport, Void> conv1dDenseF32(Conv1D operation) {
+        TensorRef input = operation.input();
+        TensorRef weight = operation.weight();
+        TensorRef output = operation.output();
+        int batch = input.shape().dim(0);
+        int inputChannels = input.shape().dim(1);
+        int inputLength = input.shape().dim(2);
+        int outputChannels = weight.shape().dim(0);
+        int outputLength = output.shape().dim(2);
+        int kernel = weight.shape().dim(2);
+        int columns = inputChannels * kernel;
+        int rows = batch * outputLength;
+        Lighter allocator = new Lighter();
+        TensorRef patches = operation.patchWorkspace().orElse(null);
+        TensorRef flatWeight = operation.packedWeight().orElse(null);
+        TensorRef gemmOutput = operation.gemmWorkspace().orElse(null);
+        boolean ownPatches = patches == null;
+        boolean ownFlatWeight = flatWeight == null;
+        boolean ownGemmOutput = gemmOutput == null;
+        try {
+            if (ownPatches) patches = allocator.allocate(DType.F32,
+                    io.teknek.reckoning.tensor.TensorShape.of(rows, columns));
+            if (ownFlatWeight) flatWeight = allocator.allocate(DType.F32,
+                    io.teknek.reckoning.tensor.TensorShape.of(outputChannels, columns));
+            if (ownGemmOutput) gemmOutput = allocator.allocate(DType.F32,
+                    io.teknek.reckoning.tensor.TensorShape.of(rows, outputChannels));
+            for (int batchIndex = 0; batchIndex < batch; batchIndex++) {
+                for (int outputTime = 0; outputTime < outputLength; outputTime++) {
+                    int row = batchIndex * outputLength + outputTime;
+                    int inputStart = outputTime * operation.stride() - operation.padding();
+                    for (int inputChannel = 0; inputChannel < inputChannels; inputChannel++) {
+                        for (int kernelIndex = 0; kernelIndex < kernel; kernelIndex++) {
+                            int sourceTime = inputStart + kernelIndex * operation.dilation();
+                            float value = sourceTime >= 0 && sourceTime < inputLength
+                                    ? input.get(batchIndex, inputChannel, sourceTime) : 0.0f;
+                            patches.set(value, row, inputChannel * kernel + kernelIndex);
+                        }
+                    }
+                }
+            }
+            if (ownFlatWeight) {
+                for (int outputChannel = 0; outputChannel < outputChannels; outputChannel++) {
+                    for (int column = 0; column < columns; column++) {
+                        int inputChannel = column / kernel;
+                        int kernelIndex = column % kernel;
+                        flatWeight.set(weight.get(outputChannel, inputChannel, kernelIndex), outputChannel, column);
+                    }
+                }
+            }
+            tiledF32Gemm(patches, flatWeight, gemmOutput, rows, outputChannels, columns);
+            TensorRef bias = operation.bias().orElse(null);
+            for (int batchIndex = 0; batchIndex < batch; batchIndex++) {
+                for (int outputChannel = 0; outputChannel < outputChannels; outputChannel++) {
+                    float biasValue = bias == null ? 0.0f : bias.get(0, outputChannel);
+                    for (int outputTime = 0; outputTime < outputLength; outputTime++) {
+                        output.set(gemmOutput.get(batchIndex * outputLength + outputTime, outputChannel)
+                                        + biasValue,
+                                batchIndex, outputChannel, outputTime);
+                    }
+                }
+            }
+            return Either.Right(null);
+        } finally {
+            if (ownPatches) patches.close();
+            if (ownFlatWeight) flatWeight.close();
+            if (ownGemmOutput) gemmOutput.close();
+        }
+    }
+
+    /** Two-dimensional tile scheduler for dense F32 Conv1D lowering. */
+    private void tiledF32Gemm(TensorRef a, TensorRef b, TensorRef result,
+            int rows, int outputColumns, int inner) {
+        int rowTile = 64;
+        int columnTile = 64;
+        int rowTiles = (rows + rowTile - 1) / rowTile;
+        int columnTiles = (outputColumns + columnTile - 1) / columnTile;
+        ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[rowTiles * columnTiles];
+        int task = 0;
+        for (int rowStart = 0; rowStart < rows; rowStart += rowTile) {
+            int rowEnd = Math.min(rows, rowStart + rowTile);
+            for (int columnStart = 0; columnStart < outputColumns; columnStart += columnTile) {
+                int tileRowStart = rowStart;
+                int tileRowEnd = rowEnd;
+                int tileColumnStart = columnStart;
+                int tileColumnEnd = Math.min(outputColumns, columnStart + columnTile);
+                tasks[task++] = providerPool.submit(() -> {
+                    for (int row = tileRowStart; row < tileRowEnd; row++) {
+                        tiledRowF32(a, b, result, row, tileColumnStart, tileColumnEnd, inner);
+                    }
+                });
+            }
+        }
+        for (ForkJoinTask<?> work : tasks) work.join();
+    }
+
+    private static void tiledRowF32(TensorRef a, TensorRef b, TensorRef result, int row,
+            int columnStart, int columnEnd, int inner) {
+        Tensor aTensor = a.underlying();
+        Tensor bTensor = b.underlying();
+        int column = columnStart;
+        for (; column + 4 <= columnEnd; column += 4) {
+            FloatVector sum0 = FloatVector.zero(F32_SPECIES);
+            FloatVector sum1 = FloatVector.zero(F32_SPECIES);
+            FloatVector sum2 = FloatVector.zero(F32_SPECIES);
+            FloatVector sum3 = FloatVector.zero(F32_SPECIES);
+            int k = 0;
+            int upper = F32_SPECIES.loopBound(inner);
+            for (; k < upper; k += F32_SPECIES.length()) {
+                FloatVector av = FloatVector.fromMemorySegment(F32_SPECIES, aTensor.getMemorySegment(),
+                        memoryOffset(a, row, k), ByteOrder.LITTLE_ENDIAN);
+                sum0 = av.fma(FloatVector.fromMemorySegment(F32_SPECIES, bTensor.getMemorySegment(),
+                        memoryOffset(b, column, k), ByteOrder.LITTLE_ENDIAN), sum0);
+                sum1 = av.fma(FloatVector.fromMemorySegment(F32_SPECIES, bTensor.getMemorySegment(),
+                        memoryOffset(b, column + 1, k), ByteOrder.LITTLE_ENDIAN), sum1);
+                sum2 = av.fma(FloatVector.fromMemorySegment(F32_SPECIES, bTensor.getMemorySegment(),
+                        memoryOffset(b, column + 2, k), ByteOrder.LITTLE_ENDIAN), sum2);
+                sum3 = av.fma(FloatVector.fromMemorySegment(F32_SPECIES, bTensor.getMemorySegment(),
+                        memoryOffset(b, column + 3, k), ByteOrder.LITTLE_ENDIAN), sum3);
+            }
+            float scalar0 = sum0.reduceLanes(VectorOperators.ADD);
+            float scalar1 = sum1.reduceLanes(VectorOperators.ADD);
+            float scalar2 = sum2.reduceLanes(VectorOperators.ADD);
+            float scalar3 = sum3.reduceLanes(VectorOperators.ADD);
+            for (; k < inner; k++) {
+                float value = aTensor.get(row, k);
+                scalar0 += value * bTensor.get(column, k);
+                scalar1 += value * bTensor.get(column + 1, k);
+                scalar2 += value * bTensor.get(column + 2, k);
+                scalar3 += value * bTensor.get(column + 3, k);
+            }
+            result.set(scalar0, row, column);
+            result.set(scalar1, row, column + 1);
+            result.set(scalar2, row, column + 2);
+            result.set(scalar3, row, column + 3);
+        }
+        for (; column < columnEnd; column++) {
+            result.set(dotF32(a, b, row, column, inner), row, column);
+        }
+    }
+
+    private static float dotF32(TensorRef a, TensorRef b, int aRow, int bRow, int length) {
+        Tensor aTensor = a.underlying();
+        Tensor bTensor = b.underlying();
+        FloatVector accumulator = FloatVector.zero(F32_SPECIES);
+        int column = 0;
+        int upper = F32_SPECIES.loopBound(length);
+        for (; column < upper; column += F32_SPECIES.length()) {
+            FloatVector av = FloatVector.fromMemorySegment(F32_SPECIES, aTensor.getMemorySegment(),
+                    memoryOffset(a, aRow, column), ByteOrder.LITTLE_ENDIAN);
+            FloatVector bv = FloatVector.fromMemorySegment(F32_SPECIES, bTensor.getMemorySegment(),
+                    memoryOffset(b, bRow, column), ByteOrder.LITTLE_ENDIAN);
+            accumulator = av.fma(bv, accumulator);
+        }
+        float sum = accumulator.reduceLanes(VectorOperators.ADD);
+        for (; column < length; column++) {
+            sum += aTensor.get(aRow, column) * bTensor.get(bRow, column);
+        }
+        return sum;
+    }
+
+    @Override
     public Either<OpSupport, Void> sigmoid(TensorRef target) {
         if (!TensorLayouts.supportsCpuRowMajorKernel(target)) {
             return Either.Left(OpSupport.Unsupported);
@@ -443,6 +681,209 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         int rank = output.dims();
         if (rank == 0) {
             output.set(left.get() * right.get());
+            return Either.Right(null);
+        }
+        MultiplyPlan plan = multiplyPlan(left, right, output);
+        if (plan.innerStrideLeft() != 0 && plan.innerStrideLeft() != 1
+                || plan.innerStrideRight() != 0 && plan.innerStrideRight() != 1) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int parallelism = providerPool.getParallelism();
+        if (plan.outer() > 1 && plan.elements() >= 32 * 1024 && parallelism > 1) {
+            int tasksCount = Math.min(parallelism, plan.outer());
+            ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[tasksCount];
+            for (int task = 0; task < tasksCount; task++) {
+                int start = task * plan.outer() / tasksCount;
+                int end = (task + 1) * plan.outer() / tasksCount;
+                tasks[task] = providerPool.submit(() -> multiplyRange(left, right, output, plan, start, end));
+            }
+            for (ForkJoinTask<?> task : tasks) task.join();
+        } else {
+            multiplyRange(left, right, output, plan, 0, plan.outer());
+        }
+        return Either.Right(null);
+    }
+
+    private void multiplyRange(TensorRef left, TensorRef right, TensorRef output, MultiplyPlan plan,
+            int startOuter, int endOuter) {
+        MemorySegment leftMemory = left.memorySegment();
+        MemorySegment rightMemory = right.memorySegment();
+        MemorySegment outputMemory = output.memorySegment();
+        long leftBase = left.storageElementOffset(new int[left.dims()]);
+        long rightBase = right.storageElementOffset(new int[right.dims()]);
+        long outputBase = output.storageElementOffset(new int[output.dims()]);
+        int[] counters = new int[Math.max(0, plan.sizes().length - 1)];
+        long remaining = startOuter;
+        for (int dimension = 0; dimension < counters.length; dimension++) {
+            counters[dimension] = (int) (remaining % plan.sizes()[dimension + 1]);
+            remaining /= plan.sizes()[dimension + 1];
+            leftBase += (long) counters[dimension] * plan.leftStrides()[dimension + 1];
+            rightBase += (long) counters[dimension] * plan.rightStrides()[dimension + 1];
+            outputBase += (long) counters[dimension] * plan.outputStrides()[dimension + 1];
+        }
+        long[] bases = {leftBase, rightBase, outputBase};
+
+        int inner = plan.sizes()[0];
+        int width = F32_SPECIES.length();
+        int doubleUpper = inner - inner % (2 * width);
+        int upper = F32_SPECIES.loopBound(inner);
+        for (int outer = startOuter; outer < endOuter; outer++) {
+            long leftAddress = bases[0] * Float.BYTES;
+            long rightAddress = bases[1] * Float.BYTES;
+            long outputAddress = bases[2] * Float.BYTES;
+            boolean leftScalar = plan.innerStrideLeft() == 0;
+            boolean rightScalar = plan.innerStrideRight() == 0;
+            int column = 0;
+            for (; column < doubleUpper; column += 2 * width) {
+                FloatVector left0 = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
+                FloatVector right0 = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
+                FloatVector left1 = loadMultiplyVector(leftMemory, leftAddress, column + width, leftScalar);
+                FloatVector right1 = loadMultiplyVector(rightMemory, rightAddress, column + width, rightScalar);
+                left0.mul(right0).intoMemorySegment(outputMemory,
+                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+                left1.mul(right1).intoMemorySegment(outputMemory,
+                        outputAddress + (long) (column + width) * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+            }
+            for (; column < upper; column += width) {
+                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, column, leftScalar);
+                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, column, rightScalar);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+            }
+            if (upper < inner) {
+                VectorMask<Float> mask = F32_SPECIES.indexInRange(upper, inner);
+                FloatVector leftValues = loadMultiplyVector(leftMemory, leftAddress, upper, leftScalar, mask);
+                FloatVector rightValues = loadMultiplyVector(rightMemory, rightAddress, upper, rightScalar, mask);
+                leftValues.mul(rightValues).intoMemorySegment(outputMemory,
+                        outputAddress + (long) upper * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+            }
+            if (outer + 1 < endOuter) {
+                for (int dimension = 0; dimension < counters.length; dimension++) {
+                    counters[dimension]++;
+                    if (counters[dimension] < plan.sizes()[dimension + 1]) {
+                        bases[0] += plan.leftStrides()[dimension + 1];
+                        bases[1] += plan.rightStrides()[dimension + 1];
+                        bases[2] += plan.outputStrides()[dimension + 1];
+                        break;
+                    }
+                    counters[dimension] = 0;
+                    bases[0] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.leftStrides()[dimension + 1];
+                    bases[1] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.rightStrides()[dimension + 1];
+                    bases[2] -= (long) (plan.sizes()[dimension + 1] - 1)
+                            * plan.outputStrides()[dimension + 1];
+                }
+            }
+        }
+    }
+
+    private static FloatVector loadMultiplyVector(MemorySegment memory, long base, int column,
+            boolean scalar) {
+        return scalar
+                ? FloatVector.broadcast(F32_SPECIES,
+                memory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, base))
+                : FloatVector.fromMemorySegment(F32_SPECIES, memory,
+                base + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private static FloatVector loadMultiplyVector(MemorySegment memory, long base, int column,
+            boolean scalar, VectorMask<Float> mask) {
+        return scalar
+                ? FloatVector.broadcast(F32_SPECIES,
+                memory.get(ValueLayout.JAVA_FLOAT_UNALIGNED, base))
+                : FloatVector.fromMemorySegment(F32_SPECIES, memory,
+                base + (long) column * Float.BYTES, ByteOrder.LITTLE_ENDIAN, mask);
+    }
+
+    private static MultiplyPlan multiplyPlan(TensorRef left, TensorRef right, TensorRef output) {
+        int rank = output.dims();
+        int[] outputStrides = output.strides();
+        int[] leftStrides = alignedBroadcastStrides(left, output);
+        int[] rightStrides = alignedBroadcastStrides(right, output);
+        Integer[] order = new Integer[rank];
+        for (int dimension = 0; dimension < rank; dimension++) order[dimension] = dimension;
+        java.util.Arrays.sort(order, java.util.Comparator.comparingInt(dimension -> outputStrides[dimension]));
+
+        int[] sizes = new int[rank];
+        int[] orderedLeft = new int[rank];
+        int[] orderedRight = new int[rank];
+        int[] orderedOutput = new int[rank];
+        int count = 0;
+        for (int index = 0; index < rank; index++) {
+            int dimension = order[index];
+            int size = output.shape().dim(dimension);
+            if (count > 0 && canCoalesce(sizes[count - 1], size,
+                    orderedLeft[count - 1], leftStrides[dimension],
+                    orderedRight[count - 1], rightStrides[dimension],
+                    orderedOutput[count - 1], outputStrides[dimension])) {
+                sizes[count - 1] = Math.multiplyExact(sizes[count - 1], size);
+            } else {
+                sizes[count] = size;
+                orderedLeft[count] = leftStrides[dimension];
+                orderedRight[count] = rightStrides[dimension];
+                orderedOutput[count] = outputStrides[dimension];
+                count++;
+            }
+        }
+        int[] finalSizes = java.util.Arrays.copyOf(sizes, count);
+        int[] finalLeft = java.util.Arrays.copyOf(orderedLeft, count);
+        int[] finalRight = java.util.Arrays.copyOf(orderedRight, count);
+        int[] finalOutput = java.util.Arrays.copyOf(orderedOutput, count);
+        int outer = 1;
+        for (int dimension = 1; dimension < count; dimension++) {
+            outer = Math.multiplyExact(outer, finalSizes[dimension]);
+        }
+        return new MultiplyPlan(finalSizes, finalLeft, finalRight, finalOutput,
+                outer, Math.multiplyExact(outer, finalSizes[0]));
+    }
+
+    private static boolean canCoalesce(int innerSize, int outerSize,
+            int innerLeft, int outerLeft, int innerRight, int outerRight,
+            int innerOutput, int outerOutput) {
+        return innerSize == 1 || outerSize == 1
+                || (outerLeft == innerLeft * innerSize
+                && outerRight == innerRight * innerSize
+                && outerOutput == innerOutput * innerSize);
+    }
+
+    private static int[] alignedBroadcastStrides(TensorRef input, TensorRef output) {
+        int rank = output.dims();
+        int[] inputStrides = input.strides();
+        int[] result = new int[rank];
+        int offset = rank - input.dims();
+        for (int dimension = 0; dimension < rank; dimension++) {
+            if (dimension < offset) {
+                result[dimension] = 0;
+            } else {
+                int inputDimension = dimension - offset;
+                result[dimension] = input.shape().dim(inputDimension) == 1
+                        && output.shape().dim(dimension) != 1
+                        ? 0 : inputStrides[inputDimension];
+            }
+        }
+        return result;
+    }
+
+    private record MultiplyPlan(int[] sizes, int[] leftStrides, int[] rightStrides,
+            int[] outputStrides, int outer, long elements) {
+        int innerStrideLeft() { return leftStrides[0]; }
+        int innerStrideRight() { return rightStrides[0]; }
+    }
+
+    @Override
+    public Either<OpSupport, Void> add(Add operation) {
+        operation.validate();
+        TensorRef left = operation.left();
+        TensorRef right = operation.right();
+        TensorRef output = operation.output();
+        if (!supportsBroadcastBinary(left) || !supportsBroadcastBinary(right)
+                || !supportsBroadcastBinary(output)) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int rank = output.dims();
+        if (rank == 0) {
+            output.set(left.get() + right.get());
             return Either.Right(null);
         }
         int columns = output.shape().last();
