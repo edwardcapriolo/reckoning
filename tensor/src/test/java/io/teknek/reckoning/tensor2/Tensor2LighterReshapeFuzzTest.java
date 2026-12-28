@@ -82,7 +82,7 @@ class Tensor2LighterReshapeFuzzTest {
                  TensorRef actualInput = inputDType == DType.F32 ? copy(actualLighter, actualDense)
                           : actualLighter.to(actualDense, inputDType);
                  TensorRef actual = actualLighter.allocate(outputDType, actualInput.shape())) {
-                actualLighter.reshape(actualInput, actual, Threading.PROVIDER);
+                actualLighter.to(actualInput, actual, Threading.PROVIDER);
 
                 assertNotSame(actualInput, actual);
                 assertEquals(outputDType, actual.dType());
@@ -122,7 +122,7 @@ class Tensor2LighterReshapeFuzzTest {
             }
              try (TensorRef expected = naive.to(source, DType.F16);
                   TensorRef actual = panama.allocate(DType.F16, shape)) {
-                panama.reshape(actualSource, actual, Threading.PROVIDER);
+                panama.to(actualSource, actual, Threading.PROVIDER);
                 for (int row = 0; row < shape.first(); row++) {
                     for (int column = 0; column < shape.last(); column++) {
                         float expectedValue = expected.underlying().get(row, column);
