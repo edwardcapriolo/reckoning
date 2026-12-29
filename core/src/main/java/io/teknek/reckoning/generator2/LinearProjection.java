@@ -2,6 +2,8 @@ package io.teknek.reckoning.generator2;
 
 import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.tensor2.BatchDotProduct;
+import io.teknek.reckoning.tensor.TensorShape;
+import io.teknek.reckoning.tensor2.ReshapeView;
 import io.teknek.reckoning.tensor2.TensorRef;
 
 import java.util.Objects;
@@ -32,10 +34,25 @@ public final class LinearProjection {
             throw new IllegalArgumentException(name + " input width " + hiddenStates.shape().last()
                     + " does not match " + inputWidth);
         }
-        TensorRef output = model.makeDenseTensorRef(hiddenStates.shape().first(), outputWidth);
+        if (hiddenStates.dims() != 2 && hiddenStates.dims() != 3) {
+            throw new IllegalArgumentException(name + " expects rank 2 or rank 3 input but got "
+                    + hiddenStates.shape());
+        }
+        int batch = hiddenStates.dims() == 3 ? hiddenStates.shape().dim(0) : -1;
+        int sequence = hiddenStates.dims() == 3 ? hiddenStates.shape().dim(1) : -1;
+        int rows = hiddenStates.dims() == 3
+                ? Math.multiplyExact(batch, sequence)
+                : hiddenStates.shape().first();
+        TensorRef projectionInput = hiddenStates;
+        if (hiddenStates.dims() == 3) {
+            projectionInput = model.getLighter().view(new ReshapeView()
+                    .source(hiddenStates)
+                    .shape(TensorShape.of(rows, inputWidth)));
+        }
+        TensorRef output = model.makeDenseTensorRef(rows, outputWidth);
         model.getLighter().batchDotProduct(new BatchDotProduct()
                 .result(output)
-                .a(hiddenStates)
+                .a(projectionInput)
                 .b(weight)
                 .aColumnOffset(0)
                 .bColumnOffset(0)
@@ -43,6 +60,11 @@ public final class LinearProjection {
                 .resultRowOffset(0)
                 .bRowOffset(0)
                 .rowChunkSize(outputWidth));
+        if (hiddenStates.dims() == 3) {
+            return model.getLighter().view(new ReshapeView()
+                    .source(output)
+                    .shape(TensorShape.of(batch, sequence, outputWidth)));
+        }
         return output;
     }
 

@@ -18,6 +18,7 @@ import io.teknek.reckoning.toolcallparser.ToolCallParser;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 /**
@@ -53,6 +54,12 @@ public final class Qwen4MoeTextModel extends LlamaModel {
     }
 
     @Override
+    public io.teknek.reckoning.generator2.ForwardContext newForwardContext(UUID sessionId, int batchSize) {
+        return new Qwen4ForwardContext(new Qwen4ConvolutionState(this, (Qwen4MoeTextConfig) config,
+                sessionId, batchSize));
+    }
+
+    @Override
     protected TransformerBlock2[] loadTransformerBlockWeights2() {
         if (layerWeights == null) {
             layerWeights = new LinkedHashMap<>();
@@ -78,7 +85,9 @@ public final class Qwen4MoeTextModel extends LlamaModel {
                             loaded.get(prefix + "linear_attn.in_proj_qkv.weight"),
                             loaded.get(prefix + "linear_attn.in_proj_z.weight"),
                             loaded.get(prefix + "linear_attn.in_proj_b.weight"),
-                            loaded.get(prefix + "linear_attn.in_proj_a.weight"))
+                            loaded.get(prefix + "linear_attn.in_proj_a.weight"),
+                            loaded.get(prefix + "linear_attn.conv1d.weight"),
+                            loaded.get(prefix + "linear_attn.conv1d.bias"))
                     : new Qwen4MoeTextAttention(this, qwen4Config, layerIndex);
             blocks[layerIndex] = new Qwen4MoeTextDecoderLayer(this, qwen4Config, layerIndex,
                     attention, new Qwen4MoeTextSparseMoeBlock(this, qwen4Config, layerIndex));

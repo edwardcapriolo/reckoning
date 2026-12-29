@@ -39,6 +39,42 @@ class Conv1DTest {
     }
 
     @Test
+    void materializesNonContiguousInputAtConv1DBoundaryAndCountsIt() {
+        MetricRegistry metrics = new MetricRegistry();
+        Lighter lighter = new Lighter(metrics, Map.of(TensorProviderKind.NAIVE, new NaiveOps()));
+        try (TensorRef sequenceLast = lighter.allocate(DType.F32, TensorShape.of(1, 3, 2));
+             TensorRef weight = lighter.allocate(DType.F32, TensorShape.of(2, 1, 2));
+             TensorRef bias = lighter.allocate(DType.F32, TensorShape.of(1, 2));
+             TensorRef channelFirst = lighter.view(new TransposeView().source(sequenceLast).dimensions(1, 2))) {
+            sequenceLast.set(1.0f, 0, 0, 0);
+            sequenceLast.set(2.0f, 0, 0, 1);
+            sequenceLast.set(3.0f, 0, 1, 0);
+            sequenceLast.set(4.0f, 0, 1, 1);
+            sequenceLast.set(5.0f, 0, 2, 0);
+            sequenceLast.set(6.0f, 0, 2, 1);
+            for (int channel = 0; channel < 2; channel++) {
+                weight.set(1.0f, channel, 0, 0);
+                weight.set(1.0f, channel, 0, 1);
+                bias.set(0.0f, 0, channel);
+            }
+
+            try (TensorRef output = lighter.conv1d(new Conv1D()
+                    .input(channelFirst)
+                    .weight(weight)
+                    .bias(bias)
+                    .groups(2))) {
+                assertEquals(TensorShape.of(1, 2, 2), output.shape());
+                assertEquals(4.0f, output.get(0, 0, 0));
+                assertEquals(8.0f, output.get(0, 0, 1));
+                assertEquals(6.0f, output.get(0, 1, 0));
+                assertEquals(10.0f, output.get(0, 1, 1));
+            }
+        }
+        assertEquals(1L, metrics.getCounters().values().stream()
+                .mapToLong(counter -> counter.getCount()).sum());
+    }
+
+    @Test
     void reportsExpectedOutputShape() {
         Allocator allocator = new Allocator();
         try (TensorRef input = allocator.allocate(DType.F32, TensorShape.of(1, 2, 13));

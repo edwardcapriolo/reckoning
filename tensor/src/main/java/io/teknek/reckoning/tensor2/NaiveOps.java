@@ -62,6 +62,31 @@ class NaiveOps implements TensorOps {
     }
 
     @Override
+    public Either<OpSupport, Void> softplus(Softplus operation) {
+        TensorRef input = operation.source();
+        TensorRef output = operation.destination();
+        if (input.dType() != DType.F32 || output.dType() != DType.F32
+                || !input.shape().equals(output.shape())) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int[] coordinates = new int[input.dims()];
+        for (int index = 0; index < input.size(); index++) {
+            int remaining = index;
+            for (int dimension = input.dims() - 1; dimension >= 0; dimension--) {
+                coordinates[dimension] = remaining % input.shape().dim(dimension);
+                remaining /= input.shape().dim(dimension);
+            }
+            float value = input.get(coordinates);
+            double scaled = operation.beta() * value;
+            output.set(scaled > operation.threshold()
+                            ? value
+                            : (float) (Math.log1p(Math.exp(scaled)) / operation.beta()),
+                    coordinates);
+        }
+        return Either.Right(null);
+    }
+
+    @Override
     public Either<OpSupport, Void> headwiseMultiply(HeadwiseMultiply operation) {
         TensorRef target = operation.target();
         TensorRef gates = operation.gates();

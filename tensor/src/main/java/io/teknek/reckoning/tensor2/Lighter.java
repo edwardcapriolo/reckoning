@@ -339,28 +339,59 @@ public class Lighter {
     /** Executes a provider-backed batched Conv1D operation. */
     public TensorRef conv1d(Conv1D operation) {
         operation.validate();
-        TensorRef output = operation.output();
-        if (output == null) {
-            output = allocate(operation.input().dType(), operation.outputShape(), operation.input().device());
-            operation.output(output);
+        TensorRef originalInput = operation.input();
+        TensorRef input = originalInput;
+        if (!originalInput.isContiguous()) {
+            input = contiguous(originalInput);
+            operation.input(input);
+            metricRegistry.counter(new MetricName("tensor2.conv1d.input_materializations", Map.of())).inc();
         }
-        for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
-            Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
-            Timer timer = metricRegistry.timer(new MetricName("tensor2.conv1d.time", tags));
-            long startNanos = System.nanoTime();
-            Either<OpSupport, Void> outcome = entry.getValue().conv1d(operation);
-            if (outcome.isRight()) {
-                timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
-                metricRegistry.meter(new MetricName("tensor2.conv1d", tags)).mark();
-                observe("conv1d", entry.getKey(), true, output.dType(), operation.input().dType(),
-                        operation.weight().dType(), tags);
-                return output;
+        try {
+            TensorRef output = operation.output();
+            if (output == null) {
+                output = allocate(operation.input().dType(), operation.outputShape(), operation.input().device());
+                operation.output(output);
             }
-            metricRegistry.meter(new MetricName("tensor2.conv1d.unsupported", tags)).mark();
-            observe("conv1d", entry.getKey(), false, output.dType(), operation.input().dType(),
-                    operation.weight().dType(), tags);
+            for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+                Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+                Timer timer = metricRegistry.timer(new MetricName("tensor2.conv1d.time", tags));
+                long startNanos = System.nanoTime();
+                Either<OpSupport, Void> outcome = entry.getValue().conv1d(operation);
+                if (outcome.isRight()) {
+                    timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+                    metricRegistry.meter(new MetricName("tensor2.conv1d", tags)).mark();
+                    observe("conv1d", entry.getKey(), true, output.dType(), operation.input().dType(),
+                            operation.weight().dType(), tags);
+                    return output;
+                }
+                metricRegistry.meter(new MetricName("tensor2.conv1d.unsupported", tags)).mark();
+                observe("conv1d", entry.getKey(), false, output.dType(), operation.input().dType(),
+                        operation.weight().dType(), tags);
+            }
+            throw new IllegalStateException("No tensor operations support Conv1D");
+        } finally {
+            operation.input(originalInput);
+            if (input != originalInput) {
+                input.close();
+            }
         }
-        throw new IllegalStateException("No tensor operations support Conv1D");
+    }
+
+    /** Copies a logical tensor into row-major storage for providers requiring contiguous input. */
+    /** Returns a row-major tensor containing the logical values of {@code source}. */
+    public TensorRef contiguous(TensorRef source) {
+        Preconditions.checkArgument(source != null, "Source tensor must be set");
+        TensorRef result = allocate(source.dType(), source.shape(), source.device());
+        int[] coordinates = new int[source.dims()];
+        try {
+            do {
+                result.set(source.get(coordinates), coordinates);
+            } while (advance(coordinates, source.shape()));
+            return result;
+        } catch (RuntimeException | Error failure) {
+            result.close();
+            throw failure;
+        }
     }
 
     /** Clears tensor payload and quantization sidecar storage. */
@@ -996,6 +1027,30 @@ public class Lighter {
             if (ops.sigmoid(sigmoid.target()).isRight()) return;
         }
         throw new IllegalStateException("No tensor operations support sigmoid");
+    }
+
+    /** Applies PyTorch-compatible Softplus while preserving the source shape. */
+    public TensorRef softplus(Softplus operation) {
+        Objects.requireNonNull(operation, "operation");
+        TensorRef source = operation.source();
+        TensorRef destination = operation.destination();
+        Preconditions.checkArgument(source.dims() >= 2, "Softplus requires a tensor rank of at least two");
+        if (destination == null) {
+            destination = allocate(source.dType(), source.shape(), source.device());
+            operation.destination(destination);
+        }
+        Preconditions.checkArgument(destination.shape().equals(source.shape()),
+                "Softplus source and destination shapes must match");
+        for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+            Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+            Either<OpSupport, Void> result = entry.getValue().softplus(operation);
+            if (result.isRight()) {
+                metricRegistry.meter(new MetricName("tensor2.softplus", tags)).mark();
+                return destination;
+            }
+            metricRegistry.meter(new MetricName("tensor2.softplus.unsupported", tags)).mark();
+        }
+        throw new IllegalStateException("No tensor operations support Softplus");
     }
 
     public void headwiseMultiply(HeadwiseMultiply operation) {

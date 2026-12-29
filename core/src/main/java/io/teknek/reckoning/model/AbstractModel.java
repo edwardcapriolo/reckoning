@@ -494,6 +494,12 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
         return kvCacheManager.openSession();
     }
 
+    /** Creates request-local non-KV state for a TensorRef generation session. */
+    public io.teknek.reckoning.generator2.ForwardContext newForwardContext(java.util.UUID sessionId,
+            int batchSize) {
+        return io.teknek.reckoning.generator2.ForwardContext.NONE;
+    }
+
     public KvPrefixSnapshotCache kvPrefixSnapshotCache() {
         return kvPrefixSnapshotCache;
     }
@@ -1298,6 +1304,13 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
     /** Direct TensorRef generation entrypoint for the KV-cache v2 path. */
     public TensorRef batchForwardRef(int[] tokenIds, int startPos, KvCacheSession kvSession,
             Optional<Consumer<List<TensorRef>>> tensorReducer) {
+        return batchForwardRef(tokenIds, startPos, kvSession, tensorReducer,
+                io.teknek.reckoning.generator2.ForwardContext.NONE);
+    }
+
+    public TensorRef batchForwardRef(int[] tokenIds, int startPos, KvCacheSession kvSession,
+            Optional<Consumer<List<TensorRef>>> tensorReducer,
+            io.teknek.reckoning.generator2.ForwardContext context) {
         Preconditions.checkArgument(tokenIds.length > 0, "tokenIds must not be empty");
         boolean reportProgress = PREFILL_PROGRESS_LISTENER.get() != null;
         PrefillProgress progress = reportProgress
@@ -1315,7 +1328,7 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
                 PlannedTensorRef planned = plannedInputEmbeddingsRef("input_embeddings", input,
                         io.teknek.reckoning.generator.ForwardPhase.PREFILL);
                 PlannedTensorRef result = forward(planned, startPos + i, kvSession, tensorReducer,
-                        io.teknek.reckoning.generator.ForwardPhase.PREFILL);
+                        io.teknek.reckoning.generator.ForwardPhase.PREFILL, 1, batch.length, null, context);
                 if (lastBatchOutput != null) {
                     lastBatchOutput.close();
                 }
@@ -1335,11 +1348,18 @@ public abstract class AbstractModel implements Generator, Classifier, TensorPlan
     /** Direct TensorRef decode entrypoint for the KV-cache v2 path. */
     public TensorRef forwardRef(int tokenId, int pos, KvCacheSession kvSession,
             Optional<Consumer<List<TensorRef>>> tensorReducer) {
+        return forwardRef(tokenId, pos, kvSession, tensorReducer,
+                io.teknek.reckoning.generator2.ForwardContext.NONE);
+    }
+
+    public TensorRef forwardRef(int tokenId, int pos, KvCacheSession kvSession,
+            Optional<Consumer<List<TensorRef>>> tensorReducer,
+            io.teknek.reckoning.generator2.ForwardContext context) {
         TensorRef embedding = embedInput.inputTokenToEmbedding(tokenId, pos);
         PlannedTensorRef planned = plannedInputEmbeddingsRef("input_embedding", embedding,
                 io.teknek.reckoning.generator.ForwardPhase.DECODE);
         PlannedTensorRef result = forward(planned, pos, kvSession, tensorReducer,
-                io.teknek.reckoning.generator.ForwardPhase.DECODE);
+                io.teknek.reckoning.generator.ForwardPhase.DECODE, 1, 1, null, context);
         kvSession.advanceLength(pos + 1);
         return result.tensor();
     }

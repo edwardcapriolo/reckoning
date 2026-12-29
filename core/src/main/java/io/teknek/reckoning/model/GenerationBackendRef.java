@@ -1,6 +1,7 @@
 package io.teknek.reckoning.model;
 
 import io.teknek.reckoning.generator.GeneratorParameters;
+import io.teknek.reckoning.generator2.ForwardContext;
 import io.teknek.reckoning.tensor2.TensorRef;
 
 import java.util.UUID;
@@ -17,6 +18,10 @@ public interface GenerationBackendRef extends AutoCloseable {
         int prefixLength();
         TensorRef prefill(GenerationCursor cursor);
         TensorRef decode(int tokenId, int position);
+
+        default ForwardContext forwardContext() {
+            return ForwardContext.NONE;
+        }
 
         default void afterDecode() {
         }

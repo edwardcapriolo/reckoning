@@ -8,7 +8,11 @@ public interface TensorOps {
        }
 
       default Either<OpSupport, Void> sigmoid(TensorRef target) {
-           return Either.Left(OpSupport.Unsupported);
+            return Either.Left(OpSupport.Unsupported);
+      }
+
+      default Either<OpSupport, Void> softplus(Softplus operation) {
+            return Either.Left(OpSupport.Unsupported);
       }
 
       default Either<OpSupport, Void> headwiseMultiply(HeadwiseMultiply operation) {

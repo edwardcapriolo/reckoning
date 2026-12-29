@@ -307,6 +307,63 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         return Either.Right(null);
     }
 
+    @Override
+    public Either<OpSupport, Void> softplus(Softplus operation) {
+        TensorRef input = operation.source();
+        TensorRef output = operation.destination();
+        if (input.dType() != DType.F32 || output.dType() != DType.F32
+                || !input.isContiguous() || !output.isContiguous()
+                || !input.shape().equals(output.shape())) {
+            return Either.Left(OpSupport.Unsupported);
+        }
+        int elements = Math.toIntExact(input.shape().size());
+        if (operation.threading() == Threading.PROVIDER && elements > 32_768
+                && providerPool.getParallelism() > 1) {
+            int chunks = (elements + 32_768 - 1) / 32_768;
+            ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[chunks];
+            for (int chunk = 0; chunk < chunks; chunk++) {
+                int offset = chunk * 32_768;
+                int length = Math.min(32_768, elements - offset);
+                tasks[chunk] = providerPool.submit(() -> softplusRange(operation, input, output, offset, length));
+            }
+            for (ForkJoinTask<?> task : tasks) task.join();
+        } else {
+            softplusRange(operation, input, output, 0, elements);
+        }
+        return Either.Right(null);
+    }
+
+    private void softplusRange(Softplus operation, TensorRef input, TensorRef output, int start, int length) {
+        int lanes = F32_SPECIES.length();
+        int vectorLimit = start + length - (length % lanes);
+        FloatVector beta = FloatVector.broadcast(F32_SPECIES, operation.beta());
+        FloatVector threshold = FloatVector.broadcast(F32_SPECIES, operation.threshold());
+        FloatVector zero = FloatVector.zero(F32_SPECIES);
+        for (int offset = start; offset < vectorLimit; offset += lanes) {
+            long inputAddress = input.memorySegmentOffset(offset);
+            long outputAddress = output.memorySegmentOffset(offset);
+            FloatVector values = FloatVector.fromMemorySegment(F32_SPECIES, input.memorySegment(),
+                    inputAddress, ByteOrder.LITTLE_ENDIAN);
+            FloatVector scaled = values.mul(beta);
+            FloatVector correction = scaled.abs().neg().lanewise(VectorOperators.EXP)
+                    .add(FloatVector.broadcast(F32_SPECIES, 1.0f))
+                    .lanewise(VectorOperators.LOG);
+            FloatVector result = scaled.max(zero).add(correction).div(beta);
+            result = result.blend(values, scaled.compare(VectorOperators.GT, threshold));
+            result.intoMemorySegment(output.memorySegment(), outputAddress, ByteOrder.LITTLE_ENDIAN);
+        }
+        for (int offset = vectorLimit; offset < start + length; offset++) {
+            float value = input.memorySegment().get(ValueLayout.JAVA_FLOAT_UNALIGNED,
+                    input.memorySegmentOffset(offset));
+            double scaled = operation.beta() * value;
+            float result = scaled > operation.threshold()
+                    ? value
+                    : (float) (Math.log1p(Math.exp(scaled)) / operation.beta());
+            output.memorySegment().set(ValueLayout.JAVA_FLOAT_UNALIGNED,
+                    output.memorySegmentOffset(offset), result);
+        }
+    }
+
     private void sigmoidBf16(TensorRef target) {
         int columns = target.shape().last();
         int upper = F32_BF16_SPECIES.loopBound(columns);

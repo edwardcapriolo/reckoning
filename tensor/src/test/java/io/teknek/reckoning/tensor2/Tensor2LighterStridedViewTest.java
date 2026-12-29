@@ -1,6 +1,7 @@
 package io.teknek.reckoning.tensor2;
 
 import io.teknek.reckoning.DType;
+import io.teknek.reckoning.tensor.TensorDisplayUtil;
 import io.teknek.reckoning.tensor.TensorShape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +20,78 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class Tensor2LighterStridedViewTest {
+    @Test
+    void transposeRank2ShowsRowsAndColumnsClearly() {
+        Lighter lighter = new Lighter();
+        try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3))) {
+            float value = 1.0f;
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 3; column++) {
+                    source.set(value++, row, column);
+                }
+            }
+
+            assertEquals(String.join("\n",
+                    "[0][0]=  1.0000 [0][1]=  2.0000 [0][2]=  3.0000 ",
+                    "[1][0]=  4.0000 [1][1]=  5.0000 [1][2]=  6.0000 ",
+                    ""), TensorDisplayUtil.pretty2dDisplayAll(new TensorRefBackedTensor(source)));
+
+            try (TensorRef transposed = lighter.view(new TransposeView()
+                    .source(source)
+                    .dimensions(0, 1))) {
+                assertEquals(TensorShape.of(3, 2), transposed.shape());
+                assertEquals(String.join("\n",
+                        "[0][0]=  1.0000 [0][1]=  4.0000 ",
+                        "[1][0]=  2.0000 [1][1]=  5.0000 ",
+                        "[2][0]=  3.0000 [2][1]=  6.0000 ",
+                        ""), TensorDisplayUtil.pretty2dDisplayAll(new TensorRefBackedTensor(transposed)));
+            }
+        }
+    }
+
+    @Test
+    void transposeRank3SwapsSequenceAndChannelAxesClearly() {
+        Lighter lighter = new Lighter();
+        try (TensorRef source = lighter.allocate(DType.F32, TensorShape.of(2, 3, 2))) {
+            float[][][] input = {
+                    {{0.0f, 1.0f}, {10.0f, 11.0f}, {20.0f, 21.0f}},
+                    {{100.0f, 101.0f}, {110.0f, 111.0f}, {120.0f, 121.0f}}
+            };
+            for (int batch = 0; batch < input.length; batch++) {
+                for (int sequence = 0; sequence < input[batch].length; sequence++) {
+                    for (int channel = 0; channel < input[batch][sequence].length; channel++) {
+                        source.set(input[batch][sequence][channel], batch, sequence, channel);
+                    }
+                }
+            }
+
+            assertEquals(String.join("\n",
+                    "###plane[0]",
+                    "[0][0][0]=  0.0000 [0][0][1]=  1.0000 ",
+                    "[0][1][0]= 10.0000 [0][1][1]= 11.0000 ",
+                    "[0][2][0]= 20.0000 [0][2][1]= 21.0000 ",
+                    "###plane[1]",
+                    "[1][0][0]=100.0000 [1][0][1]=101.0000 ",
+                    "[1][1][0]=110.0000 [1][1][1]=111.0000 ",
+                    "[1][2][0]=120.0000 [1][2][1]=121.0000 ",
+                    ""), TensorDisplayUtil.pretty3dDisplayAll(new TensorRefBackedTensor(source)));
+
+            try (TensorRef transposed = lighter.view(new TransposeView()
+                    .source(source)
+                    .dimensions(1, 2))) {
+                assertEquals(TensorShape.of(2, 2, 3), transposed.shape());
+                assertEquals(String.join("\n",
+                        "###plane[0]",
+                        "[0][0][0]=  0.0000 [0][0][1]= 10.0000 [0][0][2]= 20.0000 ",
+                        "[0][1][0]=  1.0000 [0][1][1]= 11.0000 [0][1][2]= 21.0000 ",
+                        "###plane[1]",
+                        "[1][0][0]=100.0000 [1][0][1]=110.0000 [1][0][2]=120.0000 ",
+                        "[1][1][0]=101.0000 [1][1][1]=111.0000 [1][1][2]=121.0000 ",
+                        ""), TensorDisplayUtil.pretty3dDisplayAll(new TensorRefBackedTensor(transposed)));
+            }
+        }
+    }
+
     @ParameterizedTest(name = "to+transpose view dtype={0}")
     @MethodSource("supportedDTypes")
     void reshapeAndTransposeViewsPreserveValuesAndParentStorage(DType dType) {
