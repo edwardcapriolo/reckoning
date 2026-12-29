@@ -338,17 +338,18 @@ public class NativeGPU {
     }
 
     private static class tensor2_gpu_scale_f32_device {
-        public static final FunctionDescriptor DESC = FunctionDescriptor.ofVoid(
+        public static final FunctionDescriptor DESC = FunctionDescriptor.of(
+            NativeGPU.C_INT,
             NativeGPU.C_LONG, NativeGPU.C_LONG, NativeGPU.C_FLOAT, NativeGPU.C_INT, NativeGPU.C_INT,
             NativeGPU.C_INT, NativeGPU.C_INT);
         public static final MemorySegment ADDR = NativeGPU.findOrThrow("tensor2_gpu_scale_f32_device");
         public static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
     }
 
-    public static void tensor2_gpu_scale_f32_device(long id, long tensor, float factor, int offset, int length,
+    public static int tensor2_gpu_scale_f32_device(long id, long tensor, float factor, int offset, int length,
             int rows, int columns) {
         try {
-            tensor2_gpu_scale_f32_device.HANDLE.invokeExact(id, tensor, factor, offset, length, rows, columns);
+            return (int) tensor2_gpu_scale_f32_device.HANDLE.invokeExact(id, tensor, factor, offset, length, rows, columns);
         } catch (Throwable ex$) {
             throw new AssertionError("should not reach here", ex$);
         }

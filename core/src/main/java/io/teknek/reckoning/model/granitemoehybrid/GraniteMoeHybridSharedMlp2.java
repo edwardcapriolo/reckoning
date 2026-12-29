@@ -72,7 +72,7 @@ final class GraniteMoeHybridSharedMlp2 implements FeedForward2 {
             }
         model.emitLayerDebug(layerIndex, LayerDebugStages.SHARED_MLP_HIDDEN, hidden);
             tensorReducer.ifPresent(func -> func.accept(Collections.singletonList(hidden)));
-            try (TensorRef hiddenQuantized = model.getLighter().reshape(hidden, model.getWorkingQType());
+            try (TensorRef hiddenQuantized = model.getLighter().to(hidden, model.getWorkingQType());
                  Timer.Context ignored = InferenceProfiler.timer(model.getMetricRegistry(),
                          "granitemoehybrid.shared_mlp2.output_projection").time()) {
                 model.getLighter().batchDotProduct(new BatchDotProduct()

@@ -309,8 +309,9 @@ public class ModelFetcher {
                      || lowerCaseFile.endsWith("_normalize/config.json")
                      || lowerCaseFile.equals("processor_config.json")
                      || lowerCaseFile.equals("preprocessor_config.json")
-                     || lowerCaseFile.equals("generation_config.json")
-                    || lowerCaseFile.equals("special_tokens_map.json")
+                      || lowerCaseFile.equals("generation_config.json")
+                      || lowerCaseFile.equals("unmoe_kept_experts.json")
+                      || lowerCaseFile.equals("special_tokens_map.json")
                     || lowerCaseFile.equals("chat_template.jinja")
                     || lowerCaseFile.endsWith(".py")
                     || lowerCaseFile.contains("tokenizer")) {

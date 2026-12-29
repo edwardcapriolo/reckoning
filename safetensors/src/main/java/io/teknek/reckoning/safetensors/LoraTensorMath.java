@@ -25,12 +25,12 @@ final class LoraTensorMath {
         if (src.dType() == target) {
             return src;
         }
-        return lighter.reshape(src, target);
+        return lighter.to(src, target);
     }
 
     static TensorRef scaledCopy(TensorRef src, DType target, float factor, Lighter lighter) {
         validateDenseDType(target);
-        TensorRef converted = lighter.reshape(src, target);
+        TensorRef converted = lighter.to(src, target);
         if (factor == 1.0f) {
             return converted;
         }

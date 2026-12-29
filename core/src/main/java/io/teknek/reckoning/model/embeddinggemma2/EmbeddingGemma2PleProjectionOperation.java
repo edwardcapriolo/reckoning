@@ -12,7 +12,7 @@ import java.util.Objects;
  * Projects scaled token embeddings into EmbeddingGemma 2 per-layer inputs.
  *
  * <p>The reference operation is a learned projection followed by
- * {@code hiddenSize^-0.5} scaling. The layer-axis reshape and RMSNorm are
+ * {@code hiddenSize^-0.5} scaling. The layer-axis to and RMSNorm are
  * deliberately separate operations so each PLE contract can be proven in
  * isolation.</p>
  */

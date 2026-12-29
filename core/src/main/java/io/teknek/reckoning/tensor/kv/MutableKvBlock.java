@@ -211,8 +211,8 @@ final class MutableKvBlock implements AutoCloseable {
         try (Timer.Context ignored = InferenceProfiler.timer(metricRegistry,
                 "kvcache.v2.write.quantize.to_" + destinationStorage.dType()).time()) {
             InferenceProfiler.counter(metricRegistry, "kvcache.v2.write.quantize.lighter").inc();
-            try (TensorRef converted = lighter.reshape(source, destinationStorage.dType());
-                  TensorRef destinationRow = destinationStorage.slice(blockRow)) {
+            try (TensorRef converted = lighter.to(source, destinationStorage.dType());
+                 TensorRef destinationRow = destinationStorage.slice(blockRow)) {
                 lighter.copy(converted, 0, destinationRow, 0, width);
             }
         }

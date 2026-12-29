@@ -2,7 +2,6 @@ package io.teknek.reckoning.model.granite;
 
 import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
-import io.teknek.reckoning.generator.Response;
 import io.teknek.reckoning.generator.EmbedInput;
 import io.teknek.reckoning.generator2.CausalSelfAttention2;
 import io.teknek.reckoning.generator2.MLPBlock2;
@@ -58,7 +57,7 @@ public final class GraniteModel extends LlamaModel {
             }
 
             private void copyAndScale(TensorRef source, TensorRef target) {
-                TensorRef dense = source.dType() == workingDType ? source : lighter.reshape(source, workingDType);
+                TensorRef dense = source.dType() == workingDType ? source : lighter.to(source, workingDType);
                 try {
                     lighter.copy(dense, 0, target, 0, config.embeddingLength);
                     if (granite.embeddingMultiplier != null && granite.embeddingMultiplier != 1.0f) {

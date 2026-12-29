@@ -44,8 +44,8 @@ class Tensor2LighterCopyFromFuzzTest {
                  TensorRef targetF32 = lighter.allocate(DType.F32, TensorShape.of(1, 128))) {
                 copy(sourceDense, sourceF32);
                 copy(targetDense, targetF32);
-                try (TensorRef source = lighter.reshape(sourceF32, DType.Q4);
-                     TensorRef target = lighter.reshape(targetF32, DType.Q4)) {
+                try (TensorRef source = lighter.to(sourceF32, DType.Q4);
+                     TensorRef target = lighter.to(targetF32, DType.Q4)) {
                     legacyTarget.copyFrom(legacySource, sourceOffset, targetOffset, length);
                     lighter.copyFrom(source, target, sourceOffset, targetOffset, length);
                     Q4Tensor actual = (Q4Tensor) target.underlying();

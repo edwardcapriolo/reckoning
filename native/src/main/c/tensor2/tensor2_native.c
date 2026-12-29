@@ -3,12 +3,86 @@
 
 #include <string.h>
 #include <math.h>
+#if defined(__APPLE__)
+#include <Accelerate/Accelerate.h>
+#endif
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
 #include <stdlib.h>
 #endif
 
 #define TENSOR2_Q8_BLOCK_SIZE 32
+
+tensor2_status tensor2_conv1d_f32(
+        float *result, const float *input, const float *weight, const float *bias,
+        int batch, int input_channels, int input_length, int output_channels,
+        int output_length, int kernel, int stride, int padding, int dilation,
+        int groups, int input_batch_stride, int input_channel_stride,
+        int input_time_stride, int weight_output_stride, int weight_input_stride,
+        int weight_kernel_stride, int output_batch_stride, int output_channel_stride,
+        int output_time_stride, int bias_stride) {
+    if (result == NULL || input == NULL || weight == NULL || batch < 1
+            || input_channels < 1 || input_length < 1 || output_channels < 1
+            || output_length < 1 || kernel < 1 || stride < 1 || padding < 0
+            || dilation < 1 || groups < 1 || input_channels % groups != 0
+            || output_channels % groups != 0) {
+        return TENSOR2_UNSUPPORTED;
+    }
+    if (groups != 1) return TENSOR2_UNSUPPORTED;
+    const int columns = input_channels * kernel;
+    const int rows = batch * output_length;
+    float *im2col = calloc((size_t) rows * columns, sizeof(float));
+    float *gemm_output = malloc((size_t) rows * output_channels * sizeof(float));
+    if (im2col == NULL || gemm_output == NULL) {
+        free(im2col);
+        free(gemm_output);
+        return TENSOR2_UNSUPPORTED;
+    }
+    for (int b = 0; b < batch; b++) {
+        for (int output_time = 0; output_time < output_length; output_time++) {
+            int row = b * output_length + output_time;
+            int input_start = output_time * stride - padding;
+            for (int input_channel = 0; input_channel < input_channels; input_channel++) {
+                for (int kernel_index = 0; kernel_index < kernel; kernel_index++) {
+                    int source_time = input_start + kernel_index * dilation;
+                    if (source_time >= 0 && source_time < input_length) {
+                        long input_offset = (long) b * input_batch_stride
+                                + (long) input_channel * input_channel_stride
+                                + (long) source_time * input_time_stride;
+                        im2col[(long) row * columns + input_channel * kernel + kernel_index] = input[input_offset];
+                    }
+                }
+            }
+        }
+    }
+    // PyTorch's CPU Conv2D fallback lowers to im2col plus cpublas::gemm. On
+    // macOS that is Accelerate's cblas_sgemm; retain the repository's tiled
+    // GEMM for platforms without Accelerate.
+#if defined(__APPLE__)
+    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
+            rows, output_channels, columns,
+            1.0f, im2col, columns, weight, columns,
+            0.0f, gemm_output, output_channels);
+#else
+    gemm_f32(0, im2col, 0, weight, 0, gemm_output, 0,
+            rows, 0, output_channels, columns, columns, weight_output_stride, output_channels);
+#endif
+    for (int b = 0; b < batch; b++) {
+        for (int output_channel = 0; output_channel < output_channels; output_channel++) {
+            float bias_value = bias == NULL ? 0.0f : bias[output_channel * bias_stride];
+            for (int output_time = 0; output_time < output_length; output_time++) {
+                int row = b * output_length + output_time;
+                long output_offset = (long) b * output_batch_stride
+                        + (long) output_channel * output_channel_stride
+                        + (long) output_time * output_time_stride;
+                result[output_offset] = gemm_output[(long) row * output_channels + output_channel] + bias_value;
+            }
+        }
+    }
+    free(im2col);
+    free(gemm_output);
+    return TENSOR2_OK;
+}
 
 static inline float tensor2_bf16_to_f32(uint16_t value);
 static inline uint16_t tensor2_f32_to_bf16(float value);

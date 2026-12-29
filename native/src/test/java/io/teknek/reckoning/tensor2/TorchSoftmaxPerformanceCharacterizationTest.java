@@ -76,7 +76,7 @@ class TorchSoftmaxPerformanceCharacterizationTest {
             if (queryDType == DType.F32) {
                 sink = probabilitiesF32.get(0, 0);
             } else {
-                try (TensorRef probabilities = lighter.reshape(probabilitiesF32, queryDType)) {
+                try (TensorRef probabilities = lighter.to(probabilitiesF32, queryDType)) {
                     sink = probabilities.get(0, 0);
                 }
             }

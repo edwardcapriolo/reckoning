@@ -4,7 +4,7 @@ import io.teknek.reckoning.tensor.TensorShape;
 
 import java.util.Objects;
 
-/** Describes a zero-copy reshape view of a tensor with compatible strides. */
+/** Describes a zero-copy to view of a tensor with compatible strides. */
 public final class ReshapeView {
     private TensorRef source;
     private TensorShape shape;

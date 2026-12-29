@@ -266,14 +266,14 @@ class CompositeOpsProviderFuzzTest {
             int batchSize = 1 + random.nextInt(rows - xRowOffset);
             int alphaOffset = random.nextInt(1 + rows - batchSize);
             try (TensorRef dense = lighter.allocate(DType.F32, TensorShape.of(rows, columns));
-                 TensorRef x = lighter.reshape(dense, DType.I8);
+                 TensorRef x = lighter.to(dense, DType.I8);
                  TensorRef alpha = lighter.allocate(DType.F32, TensorShape.of(1, rows + 2));
                  TensorRef y = lighter.allocate(DType.F32, TensorShape.of(1, columns))) {
                 fill(dense, random.nextInt());
                 fill(alpha, random.nextInt());
                 fill(y, random.nextInt());
                 TensorRef scale = Q8Layout.scale(x);
-                assertNotNull(scale, "production Q8 reshape must create scale sidecar");
+                assertNotNull(scale, "production Q8 to must create scale sidecar");
                 float[] expected = new float[columns];
                 for (int column = 0; column < columns; column++) {
                     expected[column] = y.get(0, column);

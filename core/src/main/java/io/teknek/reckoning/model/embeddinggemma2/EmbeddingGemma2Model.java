@@ -299,7 +299,7 @@ public final class EmbeddingGemma2Model extends AbstractModel implements Dimensi
         if (source.dType() == DType.F32) {
             return registerModelTensorRef(source);
         }
-        TensorRef converted = lighter.reshape(source, DType.F32,
+        TensorRef converted = lighter.to(source, DType.F32,
                 io.teknek.reckoning.tensor2.Threading.PROVIDER);
         source.close();
         return registerModelTensorRef(converted);

@@ -119,7 +119,7 @@ public class Lighter {
         return source.columnView(operation.columnOffset(), operation.columnLength());
     }
 
-    /** Creates a zero-copy reshape view when the source strides permit the requested shape. */
+    /** Creates a zero-copy to view when the source strides permit the requested shape. */
     public TensorRef view(ReshapeView operation) {
         Objects.requireNonNull(operation, "operation");
         TensorRef source = Objects.requireNonNull(operation.source(), "source");
@@ -336,6 +336,64 @@ public class Lighter {
         return allocator.allocateDirty(dType, shape);
     }
 
+    /** Executes a provider-backed batched Conv1D operation. */
+    public TensorRef conv1d(Conv1D operation) {
+        operation.validate();
+        TensorRef originalInput = operation.input();
+        TensorRef input = originalInput;
+        if (!originalInput.isContiguous()) {
+            input = contiguous(originalInput);
+            operation.input(input);
+            metricRegistry.counter(new MetricName("tensor2.conv1d.input_materializations", Map.of())).inc();
+        }
+        try {
+            TensorRef output = operation.output();
+            if (output == null) {
+                output = allocate(operation.input().dType(), operation.outputShape(), operation.input().device());
+                operation.output(output);
+            }
+            for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+                Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+                Timer timer = metricRegistry.timer(new MetricName("tensor2.conv1d.time", tags));
+                long startNanos = System.nanoTime();
+                Either<OpSupport, Void> outcome = entry.getValue().conv1d(operation);
+                if (outcome.isRight()) {
+                    timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+                    metricRegistry.meter(new MetricName("tensor2.conv1d", tags)).mark();
+                    observe("conv1d", entry.getKey(), true, output.dType(), operation.input().dType(),
+                            operation.weight().dType(), tags);
+                    return output;
+                }
+                metricRegistry.meter(new MetricName("tensor2.conv1d.unsupported", tags)).mark();
+                observe("conv1d", entry.getKey(), false, output.dType(), operation.input().dType(),
+                        operation.weight().dType(), tags);
+            }
+            throw new IllegalStateException("No tensor operations support Conv1D");
+        } finally {
+            operation.input(originalInput);
+            if (input != originalInput) {
+                input.close();
+            }
+        }
+    }
+
+    /** Copies a logical tensor into row-major storage for providers requiring contiguous input. */
+    /** Returns a row-major tensor containing the logical values of {@code source}. */
+    public TensorRef contiguous(TensorRef source) {
+        Preconditions.checkArgument(source != null, "Source tensor must be set");
+        TensorRef result = allocate(source.dType(), source.shape(), source.device());
+        int[] coordinates = new int[source.dims()];
+        try {
+            do {
+                result.set(source.get(coordinates), coordinates);
+            } while (advance(coordinates, source.shape()));
+            return result;
+        } catch (RuntimeException | Error failure) {
+            result.close();
+            throw failure;
+        }
+    }
+
     /** Clears tensor payload and quantization sidecar storage. */
     public void clear(TensorRef target) {
         Preconditions.checkArgument(target != null, "Target tensor must be set");
@@ -503,19 +561,19 @@ public class Lighter {
      * Converts {@code input} into a newly allocated tensor of {@code outputDType}.
      *
      * <p>This is a convenience method, not an in-place conversion. Hot paths should generally
-     * allocate their final destination and use {@link #reshape(TensorRef, TensorRef)} to avoid an
+     * allocate their final destination and use {@link #to(TensorRef, TensorRef)} to avoid an
      * intermediate tensor and a subsequent copy.</p>
      */
-    public TensorRef reshape(TensorRef input, DType outputDType) {
-        return reshape(input, outputDType, Threading.NONE);
+    public TensorRef to(TensorRef input, DType outputDType) {
+        return to(input, outputDType, Threading.NONE);
     }
 
-    public TensorRef reshape(TensorRef input, DType outputDType, Threading threading) {
+    public TensorRef to(TensorRef input, DType outputDType, Threading threading) {
         Preconditions.checkArgument(input != null, "Input tensor must be set");
         Preconditions.checkArgument(outputDType != null, "Output dtype must be set");
         TensorRef output = allocate(outputDType, input.shape(), input.device());
         try {
-            reshape(input, output, threading);
+            to(input, output, threading);
             return output;
         } catch (RuntimeException e) {
             output.close();
@@ -528,13 +586,13 @@ public class Lighter {
      *
      * <p>Prefer this overload when the destination is already known, especially in model
      * execution loops. It avoids the intermediate allocation performed by
-     * {@link #reshape(TensorRef, DType)}.</p>
+     * {@link #to(TensorRef, DType)}.</p>
      */
-    public void reshape(TensorRef input, TensorRef output) {
-        reshape(input, output, Threading.NONE);
+    public void to(TensorRef input, TensorRef output) {
+        to(input, output, Threading.NONE);
     }
 
-    public void reshape(TensorRef input, TensorRef output, Threading threading) {
+    public void to(TensorRef input, TensorRef output, Threading threading) {
         Preconditions.checkArgument(input != null, "Input tensor must be set");
         Preconditions.checkArgument(output != null, "Output tensor must be set");
         Preconditions.checkArgument(input.shape().equals(output.shape()), "Input and output shapes must match");
@@ -545,19 +603,19 @@ public class Lighter {
             metricTags.put("input_type", input.dType().name());
             metricTags.put("output_type", output.dType().name());
 
-            Timer timer = metricRegistry.timer(new MetricName("tensor2.reshape.time", metricTags));
+            Timer timer = metricRegistry.timer(new MetricName("tensor2.to.time", metricTags));
             long startNanos = System.nanoTime();
             Either<OpSupport, Void> result = entry.getValue().reshape(input, output, threading);
             if (result.isRight()) {
-                metricRegistry.meter(new MetricName("tensor2.reshape", metricTags)).mark();
+                metricRegistry.meter(new MetricName("tensor2.to", metricTags)).mark();
                 timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
-                observe("reshape", entry.getKey(), true, output.dType(), input.dType(), null, Map.of());
+                observe("to", entry.getKey(), true, output.dType(), input.dType(), null, Map.of());
                 return;
             }
-            metricRegistry.meter(new MetricName("tensor2.reshape.unsupported", metricTags)).mark();
-            observe("reshape", entry.getKey(), false, output.dType(), input.dType(), null, Map.of());
+            metricRegistry.meter(new MetricName("tensor2.to.unsupported", metricTags)).mark();
+            observe("to", entry.getKey(), false, output.dType(), input.dType(), null, Map.of());
         }
-        throw new IllegalStateException("No tensor operations support reshape from " + input.dType() + " to "
+        throw new IllegalStateException("No tensor operations support to from " + input.dType() + " to "
                 + output.dType());
     }
 
@@ -971,6 +1029,30 @@ public class Lighter {
         throw new IllegalStateException("No tensor operations support sigmoid");
     }
 
+    /** Applies PyTorch-compatible Softplus while preserving the source shape. */
+    public TensorRef softplus(Softplus operation) {
+        Objects.requireNonNull(operation, "operation");
+        TensorRef source = operation.source();
+        TensorRef destination = operation.destination();
+        Preconditions.checkArgument(source.dims() >= 2, "Softplus requires a tensor rank of at least two");
+        if (destination == null) {
+            destination = allocate(source.dType(), source.shape(), source.device());
+            operation.destination(destination);
+        }
+        Preconditions.checkArgument(destination.shape().equals(source.shape()),
+                "Softplus source and destination shapes must match");
+        for (Map.Entry<TensorProviderKind, TensorOps> entry : tensorOperations.entrySet()) {
+            Map<String, String> tags = Map.of(TENSOR_OP_KEY, entry.getKey().name());
+            Either<OpSupport, Void> result = entry.getValue().softplus(operation);
+            if (result.isRight()) {
+                metricRegistry.meter(new MetricName("tensor2.softplus", tags)).mark();
+                return destination;
+            }
+            metricRegistry.meter(new MetricName("tensor2.softplus.unsupported", tags)).mark();
+        }
+        throw new IllegalStateException("No tensor operations support Softplus");
+    }
+
     public void headwiseMultiply(HeadwiseMultiply operation) {
         for (TensorOps ops : tensorOperations.values()) {
             if (ops.headwiseMultiply(operation).isRight()) return;
@@ -1125,7 +1207,8 @@ public class Lighter {
             for (int tile = 0; tile < tileCount; tile++) {
                 int tileStart = operation.bRowOffset() + tile * tileSize;
                 int tileRows = Math.min(tileSize, operation.rowChunkSize() - tile * tileSize);
-                BatchDotProduct tileOperation = operation.withRowRange(tileStart, tileRows, tileKernel);
+                BatchDotProduct tileOperation = operation.withRowRange(tileStart, tileRows, tileKernel)
+                        .threading(Threading.NONE);
                 tasks[tile] = providerPool.submit(() -> batchDotProduct(tileOperation, tags));
             }
             for (ForkJoinTask<?> task : tasks) task.join();

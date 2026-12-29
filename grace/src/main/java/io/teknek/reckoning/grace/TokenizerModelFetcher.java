@@ -25,8 +25,11 @@ public class TokenizerModelFetcher extends ModelFetcher {
         List<String> tensorFiles = new ArrayList<>();
         for (String currFile : allFiles) {
             String f = currFile.toLowerCase();
-            if (f.contains("tokenizer") || f.contains("merges") || f.contains("vocab") || f.equals("config.json")
-                    || f.equals("chat_template.jinja")) {
+            if (!f.equals("tokenizer-compat") && !f.startsWith("tokenizer-compat/")
+                    && (f.contains("tokenizer") || f.equals(TiktokenTokenizer.VOCAB_FILE_NAME)
+                    || f.equals("encoding_qwen4.py")
+                    || f.equals("tokenization_qwen4.py") || f.contains("merges") || f.contains("vocab")
+                    || f.equals("config.json") || f.equals("chat_template.jinja"))) {
                 tensorFiles.add(currFile);
             }
         }

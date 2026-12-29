@@ -3,7 +3,6 @@ package io.teknek.reckoning.tensor.kv;
 import com.google.common.base.Preconditions;
 import io.dropwizard.metrics5.MetricRegistry;
 import io.teknek.reckoning.DType;
-import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.tensor.KvBufferCacheSettings;
 import io.teknek.reckoning.tensor2.Lighter;
 import io.teknek.reckoning.tensor2.TensorRef;
@@ -333,11 +332,11 @@ public final class KvCacheSession implements AutoCloseable {
         TensorRef convertedValue = null;
         try {
             if (key.dType() != settings.getKvKeyDType()) {
-                convertedKey = lighter.reshape(key, settings.getKvKeyDType());
+                convertedKey = lighter.to(key, settings.getKvKeyDType());
                 keyToWrite = convertedKey;
             }
             if (value.dType() != settings.getKvValueDType()) {
-                convertedValue = lighter.reshape(value, settings.getKvValueDType());
+                convertedValue = lighter.to(value, settings.getKvValueDType());
                 valueToWrite = convertedValue;
             }
             mutableBlock(blockIndex).write(layer, position, keyToWrite, valueToWrite);

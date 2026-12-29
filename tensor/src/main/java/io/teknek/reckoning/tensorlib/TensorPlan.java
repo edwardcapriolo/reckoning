@@ -20,9 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ForkJoinTask;
-import java.util.concurrent.ForkJoinPool;
 import java.util.stream.IntStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -693,7 +691,7 @@ public final class TensorPlan {
                 }
                 lighter.multiplyAccumulate(new io.teknek.reckoning.tensor2.MultiplyAccumulate(up)
                         .into(gate).offsetAndLength(0, hiddenLength));
-                downInput = gate.dType() == quantizedType ? gate : lighter.reshape(gate, quantizedType);
+                downInput = gate.dType() == quantizedType ? gate : lighter.to(gate, quantizedType);
                 projectBatch(output, downInput, downWeightEval.tensor(), hiddenLength, outputLength);
                 closeRefIfOwned(inputEval);
                 closeRefIfOwned(gateWeightEval);
@@ -968,7 +966,7 @@ public final class TensorPlan {
         public RefEval evalRef() {
             RefEval in = input.evalRef();
             try {
-                TensorRef output = lighter.reshape(in.tensor(), dtype);
+                TensorRef output = lighter.to(in.tensor(), dtype);
                 closeRefIfOwned(in);
                 return new RefEval(output, true, true);
             } catch (RuntimeException | Error e) {

@@ -20,7 +20,7 @@ class TensorRefBackedTensorTest {
                 }
             }
 
-            try (TensorRefBackedTensor converted = new TensorRefBackedTensor(lighter.reshape(f32, DType.BF16));
+            try (TensorRefBackedTensor converted = new TensorRefBackedTensor(lighter.to(f32, DType.BF16));
                  BFloat16BufferTensor destination = new BFloat16BufferTensor(3, 32)) {
                 destination.copyFrom(converted, 0, destination.getOffset(1, 0), (int) converted.size());
 
@@ -42,7 +42,7 @@ class TensorRefBackedTensorTest {
                 source.set((column - 16) / 8.0f, 0, column);
             }
             try (TensorRef sourceRef = TensorRef.borrowed(source);
-                 TensorRefBackedTensor converted = new TensorRefBackedTensor(lighter.reshape(sourceRef, DType.BF16))) {
+                 TensorRefBackedTensor converted = new TensorRefBackedTensor(lighter.to(sourceRef, DType.BF16))) {
                 assertEquals(DType.BF16, converted.dType());
                 assertEquals(source.shape(), converted.shape());
                 assertEquals(source.get(0, 5), converted.get(0, 5), 0.01f);

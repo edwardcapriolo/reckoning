@@ -52,7 +52,7 @@ public class LlamaModel extends AbstractModel {
                     TensorRef embedding = makeDenseTensorRef(1, config.embeddingLength);
                     try {
                         if (row.dType() != workingDType) {
-                            lighter.reshape(row, embedding);
+                            lighter.to(row, embedding);
                         } else {
                             lighter.copy(row, 0, embedding, 0, config.embeddingLength);
                         }
@@ -146,13 +146,13 @@ public class LlamaModel extends AbstractModel {
         TensorRef head = headName.equals("model.embed_tokens.weight")
                 ? embedTokenWeightsRef : weights.loadRef(headName);
         if (lighter.shouldQuantizeForEfficiency(norm, qType)) {
-            TensorRef quantized = lighter.reshape(norm, qType);
+            TensorRef quantized = lighter.to(norm, qType);
             norm.close();
             norm = quantized;
         }
         if (outputHeadQuantization.isPresent() && lighter.shouldQuantizeForEfficiency(head,
                 outputHeadQuantization.get())) {
-            TensorRef quantized = lighter.reshape(head, outputHeadQuantization.get());
+            TensorRef quantized = lighter.to(head, outputHeadQuantization.get());
             if (head != embedTokenWeightsRef) {
                 head.close();
             }

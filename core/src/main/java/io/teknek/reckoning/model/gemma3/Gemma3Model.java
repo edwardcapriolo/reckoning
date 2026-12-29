@@ -74,7 +74,7 @@ public class Gemma3Model extends LlamaModel {
                     TensorRef embedding = makeDenseTensorRef(1, config.embeddingLength);
                     try {
                         if (row.dType() != workingDType) {
-                            try (TensorRef converted = lighter.reshape(row, workingDType)) {
+                            try (TensorRef converted = lighter.to(row, workingDType)) {
                                 lighter.copy(converted, 0, embedding, 0, config.embeddingLength);
                             }
                         } else {
@@ -147,7 +147,7 @@ public class Gemma3Model extends LlamaModel {
         TensorRef head = weights.loadRef("model.embed_tokens.weight");
         DType outputDType = outputHeadQuantization.orElse(workingDType);
         if (head.dType() != outputDType) {
-            TensorRef converted = lighter.reshape(head, outputDType);
+            TensorRef converted = lighter.to(head, outputDType);
             head.close();
             head = converted;
         }

@@ -51,7 +51,7 @@ typedef void (*gpu_gemm_batch_signature)(
     int m1_optimized
 );
 
-typedef void (*tensor2_gpu_q4_device_signature)(
+typedef int (*tensor2_gpu_q4_device_signature)(
     int64_t scratch_id,
     int64_t shader,
     int64_t a,

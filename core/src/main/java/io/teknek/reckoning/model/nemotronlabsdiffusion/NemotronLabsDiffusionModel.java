@@ -108,7 +108,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
                         if (row.dType() == embedding.dType()) {
                             lighter.copy(row, 0, embedding, 0, config.embeddingLength);
                         } else {
-                            try (TensorRef converted = lighter.reshape(row, embedding.dType())) {
+                            try (TensorRef converted = lighter.to(row, embedding.dType())) {
                                 lighter.copy(converted, 0, embedding, 0, config.embeddingLength);
                             }
                         }
@@ -179,7 +179,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
         TensorRef head = weights.loadRef("diffusion_head.weight");
         if (outputHeadQuantization.isPresent() && lighter.shouldQuantizeForEfficiency(head,
                 outputHeadQuantization.get())) {
-            TensorRef quantized = lighter.reshape(head, outputHeadQuantization.get());
+            TensorRef quantized = lighter.to(head, outputHeadQuantization.get());
             head.close();
             head = quantized;
         }
@@ -570,7 +570,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
             try {
                 if (projectionInput.dType() != diffusionHeadWeightRef.dType()
                         && diffusionHeadWeightRef.dType() == DType.Q4) {
-                    projectionInput = lighter.reshape(projectionInput, getWorkingQType());
+                    projectionInput = lighter.to(projectionInput, getWorkingQType());
                     closeProjectionInput = true;
                 }
                 lighter.dotProductRows(logits, projectionInput, diffusionHeadWeightRef, 0, config.embeddingLength,
@@ -594,7 +594,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
         boolean closeProjectionInput = false;
         try {
             if (projectionInput.dType() != diffusionHeadWeightRef.dType() && diffusionHeadWeightRef.dType() == DType.Q4) {
-                projectionInput = getLighter().reshape(projectionInput, getWorkingQType());
+                projectionInput = getLighter().to(projectionInput, getWorkingQType());
                 closeProjectionInput = true;
             }
             getLighter().batchDotProduct(new io.teknek.reckoning.tensor2.BatchDotProduct()
@@ -637,7 +637,7 @@ public class NemotronLabsDiffusionModel extends LlamaModel {
                     if (source.dType() == output.dType()) {
                         getLighter().copy(source, 0, output, row * config.embeddingLength, config.embeddingLength);
                     } else {
-                        try (TensorRef converted = getLighter().reshape(source, output.dType())) {
+                        try (TensorRef converted = getLighter().to(source, output.dType())) {
                             getLighter().copy(converted, 0, output, row * config.embeddingLength,
                                     config.embeddingLength);
                         }

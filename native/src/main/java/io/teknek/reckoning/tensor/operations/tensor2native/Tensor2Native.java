@@ -42,6 +42,37 @@ public class Tensor2Native extends Tensor2Native$shared {
         return TENSOR2_UNSUPPORTED;
     }
 
+    private static class tensor2_conv1d_f32 {
+        static final FunctionDescriptor DESC = FunctionDescriptor.of(
+                Tensor2Native.C_INT,
+                Tensor2Native.C_POINTER, Tensor2Native.C_POINTER, Tensor2Native.C_POINTER,
+                Tensor2Native.C_POINTER,
+                Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT,
+                Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT,
+                Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT,
+                Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT,
+                Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT, Tensor2Native.C_INT);
+        static final MemorySegment ADDR = SYMBOL_LOOKUP.findOrThrow("tensor2_conv1d_f32");
+        static final MethodHandle HANDLE = Linker.nativeLinker().downcallHandle(ADDR, DESC);
+    }
+
+    public static int tensor2_conv1d_f32(MemorySegment result, MemorySegment input, MemorySegment weight,
+            MemorySegment bias, int batch, int inputChannels, int inputLength, int outputChannels,
+            int outputLength, int kernel, int stride, int padding, int dilation, int groups,
+            int inputBatchStride, int inputChannelStride, int inputTimeStride, int weightOutputStride,
+            int weightInputStride, int weightKernelStride, int outputBatchStride, int outputChannelStride,
+            int outputTimeStride, int biasStride) {
+        try {
+            return (int) tensor2_conv1d_f32.HANDLE.invokeExact(result, input, weight, bias, batch,
+                    inputChannels, inputLength, outputChannels, outputLength, kernel, stride, padding,
+                    dilation, groups, inputBatchStride, inputChannelStride, inputTimeStride,
+                    weightOutputStride, weightInputStride, weightKernelStride, outputBatchStride,
+                    outputChannelStride, outputTimeStride, biasStride);
+        } catch (Throwable ex) {
+            throw new AssertionError("should not reach here", ex);
+        }
+    }
+
     private static class tensor2_dot_product_rows_f32_f32 {
         public static final FunctionDescriptor DESC = FunctionDescriptor.of(
             Tensor2Native.C_INT,

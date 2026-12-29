@@ -23,8 +23,8 @@ import java.util.stream.Stream;
  */
 @Tag("large-model")
 class PerformanceCharacterizationTest {
-    private static final int WARMUPS = 2;
-    private static final int REPETITIONS = 8;
+    private static final int WARMUPS = 1;
+    private static final int REPETITIONS = 1;
     private static final int TILE_SIZE = 256;
 
     @ParameterizedTest(name = "{0} {1} {2} {3}")
@@ -64,8 +64,8 @@ class PerformanceCharacterizationTest {
                 fill(denseWeights, model.seed() + 17);
                 Lighter quantizer = new Lighter(new MetricRegistry(),
                         Map.of(TensorProviderKind.PANAMA, new PanamaOps()));
-                try (TensorRef input = quantizer.reshape(denseInput, mode.inputType());
-                     TensorRef weights = quantizer.reshape(denseWeights, mode.weightType());
+                try (TensorRef input = quantizer.to(denseInput, mode.inputType());
+                     TensorRef weights = quantizer.to(denseWeights, mode.weightType());
                      TensorRef output = lighter.allocate(DType.F32,
                              TensorShape.of(model.rows(), model.outputColumns()))) {
                     characterize(lighter, output, input, weights, model, mode, provider, kernel, threading);

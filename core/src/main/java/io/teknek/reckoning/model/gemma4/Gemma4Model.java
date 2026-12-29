@@ -1,7 +1,6 @@
 package io.teknek.reckoning.model.gemma4;
 
 import io.dropwizard.metrics5.MetricRegistry;
-import io.dropwizard.metrics5.Timer;
 import io.teknek.reckoning.DType;
 import io.teknek.reckoning.generator.*;
 import io.teknek.reckoning.generator2.Gemma4CausalSelfAttention2;
@@ -14,7 +13,6 @@ import io.teknek.reckoning.grace.PreTrainedTokenizer;
 import io.teknek.reckoning.math.FloatConversions;
 import io.teknek.reckoning.math.WrappedForkJoinPool;
 import io.teknek.reckoning.model.llama.LlamaModel;
-import io.teknek.reckoning.model.AbstractModel;
 import io.teknek.reckoning.model.ReasoningParser;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelCollectives;
 import io.teknek.reckoning.model.tensorparallel.TensorParallelContext;
@@ -340,7 +338,7 @@ public class Gemma4Model extends LlamaModel {
         if (loadedHead.dType() == outputDType) {
             head = loadedHead;
         } else {
-            head = lighter.reshape(loadedHead, outputDType);
+            head = lighter.to(loadedHead, outputDType);
             loadedHead.close();
         }
         TensorRef outputHead = registerModelTensorRef(head);
@@ -353,7 +351,7 @@ public class Gemma4Model extends LlamaModel {
     private TensorRef loadV2(String name, DType qType) {
         TensorRef ref = weights.loadRef(name);
         if (ref.dType() != qType && lighter.shouldQuantizeForEfficiency(ref, qType)) {
-            TensorRef converted = lighter.reshape(ref, qType);
+            TensorRef converted = lighter.to(ref, qType);
             ref.close();
             return converted;
         }
@@ -377,7 +375,7 @@ public class Gemma4Model extends LlamaModel {
                     TensorRef embedding = makeDenseTensorRef(1, config.embeddingLength);
                     try {
                         if (row.dType() != embedding.dType()) {
-                            try (TensorRef converted = v2Lighter.reshape(row, embedding.dType())) {
+                            try (TensorRef converted = v2Lighter.to(row, embedding.dType())) {
                                 v2Lighter.copy(converted, 0, embedding, 0, config.embeddingLength);
                             }
                         } else {
@@ -467,7 +465,7 @@ public class Gemma4Model extends LlamaModel {
                     getLighter().copy(source, 0, destination, destination.shape().getOffset(row, 0),
                             destination.shape().last());
                 } else {
-                    try (TensorRef converted = lighter.reshape(source, destination.dType())) {
+                    try (TensorRef converted = lighter.to(source, destination.dType())) {
                         getLighter().copy(converted, 0, destination,
                                 destination.shape().getOffset(row, 0), destination.shape().last());
                     }

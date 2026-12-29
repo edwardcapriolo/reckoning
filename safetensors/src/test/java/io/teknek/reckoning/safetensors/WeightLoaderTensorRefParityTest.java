@@ -75,7 +75,7 @@ class WeightLoaderTensorRefParityTest {
             loader.setLighter(lighter);
              try (TensorRef legacy = loader.load("q4.weight");
                   TensorRef mapped = loader.loadRef("q4.weight");
-                  TensorRef dense = lighter.reshape(mapped, io.teknek.reckoning.DType.F32)) {
+                  TensorRef dense = lighter.to(mapped, io.teknek.reckoning.DType.F32)) {
                 for (int row = 0; row < legacy.shape().first(); row++) {
                     for (int column = 0; column < legacy.shape().last(); column++) {
                         assertEquals(legacy.get(row, column), dense.get(row, column), 1.0e-4f,
@@ -106,7 +106,7 @@ class WeightLoaderTensorRefParityTest {
              try (TensorRef legacy = loader.load("q8.weight");
                   TensorRef legacyScale = loader.load("q8.weight.qb");
                   TensorRef mapped = loader.loadRef("q8.weight");
-                  TensorRef dense = lighter.reshape(mapped, DType.F32)) {
+                  TensorRef dense = lighter.to(mapped, DType.F32)) {
                 TensorRef mappedScale = mapped.sidecar("q8.scale");
                 for (int row = 0; row < legacy.shape().first(); row++) {
                     for (int block = 0; block < legacyScale.shape().last(); block++) {

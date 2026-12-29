@@ -267,7 +267,7 @@ public final class Spark2_5Attention implements SelfAttention2 {
 
     private TensorRef linearInputForWeights(TensorRef input, TensorRef weights) {
         if (input.dType() == weights.dType() || weights.dType() != DType.BF16) return input;
-        return lighter.reshape(input, weights.dType());
+        return lighter.to(input, weights.dType());
     }
 
 }

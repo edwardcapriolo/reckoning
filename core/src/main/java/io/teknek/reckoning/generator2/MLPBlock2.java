@@ -13,7 +13,6 @@ import io.teknek.reckoning.tensor2.DotProductBatchChunk;
 import io.teknek.reckoning.tensor2.ActivationMultiplyQuantize;
 import io.teknek.reckoning.tensor2.MultiplyAccumulate;
 import io.teknek.reckoning.tensor2.TensorRef;
-import io.teknek.reckoning.safetensors.LoraLayerDelta;
 
 import java.util.Collections;
 import java.util.List;
@@ -119,7 +118,7 @@ public class MLPBlock2 implements FeedForward2 {
                 lighter.multiplyAccumulate(new MultiplyAccumulate(up).into(gate).offsetAndLength(0, hiddenLength));
                 downInput = gate.dType() == model.getWorkingQType()
                         ? gate
-                        : lighter.reshape(gate, model.getWorkingQType());
+                        : lighter.to(gate, model.getWorkingQType());
             }
             if (InferenceProfiler.isEnabled()) {
                 InferenceProfiler.counter(model.getMetricRegistry(), "mlpblock2.down_input_" + downInput.dType()).inc();

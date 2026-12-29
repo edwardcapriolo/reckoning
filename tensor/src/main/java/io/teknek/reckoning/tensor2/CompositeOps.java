@@ -126,7 +126,7 @@ public final class CompositeOps {
                                 * operation.up().get(row, column), row, column);
                     }
                 }
-                TensorRef quantized = lighter.reshape(hidden, operation.qtype());
+                TensorRef quantized = lighter.to(hidden, operation.qtype());
                 lighter.copyStorage(quantized, output);
                 quantized.close();
                 return output;

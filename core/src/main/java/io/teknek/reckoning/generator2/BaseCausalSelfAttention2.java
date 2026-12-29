@@ -12,10 +12,6 @@ import io.teknek.reckoning.model.InferenceProfiler;
 import io.teknek.reckoning.tensor.TensorShape;
 import net.jafama.FastMath;
 
-import java.util.List;
-import java.util.Optional;
-import java.util.function.Consumer;
-
 /** TensorRef-native helpers shared by causal self-attention implementations. */
 public abstract class BaseCausalSelfAttention2 implements SelfAttention2 {
     protected final CompositeOps compositeOps;
@@ -82,8 +78,8 @@ public abstract class BaseCausalSelfAttention2 implements SelfAttention2 {
             TensorRef keyTensor, TensorRef valueTensor, Lighter lighter, int kvLength) {
         try (TensorRef keyRow = keyBatch.slice(batchIndex); TensorRef valueRow = valueBatch.slice(batchIndex)) {
             if (keyTensor.dType() != keyBatch.dType()) {
-                try (TensorRef keyQ = lighter.reshape(keyRow, keyTensor.dType());
-                     TensorRef valueQ = lighter.reshape(valueRow, valueTensor.dType())) {
+                try (TensorRef keyQ = lighter.to(keyRow, keyTensor.dType());
+                     TensorRef valueQ = lighter.to(valueRow, valueTensor.dType())) {
                     copyRow(keyQ, 0, keyTensor, 0, kvLength);
                     copyRow(valueQ, 0, valueTensor, 0, kvLength);
                 }

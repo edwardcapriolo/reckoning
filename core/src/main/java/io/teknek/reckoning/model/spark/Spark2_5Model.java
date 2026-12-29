@@ -73,7 +73,7 @@ public class Spark2_5Model extends LlamaModel {
                     if (row.dType() == embedding.dType()) {
                         lighter.copy(row, 0, embedding, 0, config.embeddingLength);
                     } else {
-                        try (TensorRef converted = lighter.reshape(row, embedding.dType())) {
+                        try (TensorRef converted = lighter.to(row, embedding.dType())) {
                             lighter.copy(converted, 0, embedding, 0, config.embeddingLength);
                         }
                     }
