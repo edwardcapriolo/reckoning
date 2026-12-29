@@ -1092,7 +1092,7 @@ public class Lighter {
             Timer timer = metricRegistry.timer(new MetricName("tensor2.accumulate.time", metricTags));
             long startNanos = System.nanoTime();
             Either<OpSupport, Void> result = entry.getValue().accumulate(destination, source,
-                    accumulate.getOffset(), accumulate.getLength());
+                    accumulate.getOffset(), accumulate.getLength(), accumulate.getThreading());
             if (result.isRight()) {
                 metricRegistry.meter(new MetricName("tensor2.accumulate", metricTags)).mark();
                 timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
@@ -1498,7 +1498,8 @@ public class Lighter {
         metricTags.put(TENSOR_TYPE, scale.getTarget().dType().name());
         Timer timer = metricRegistry.timer(new MetricName("tensor2.scale.time", metricTags));
         long startNanos = System.nanoTime();
-        Either<OpSupport, Void> result = ops.scale(scale.getFactor(), target, scale.getOffset(), scale.getLength());
+        Either<OpSupport, Void> result = ops.scale(scale.getFactor(), target, scale.getOffset(), scale.getLength(),
+                scale.getThreading());
         if (result.isRight()) {
             metricRegistry.meter(new MetricName("tensor2.scale", metricTags)).mark();
             timer.update(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);

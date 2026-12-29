@@ -1307,6 +1307,12 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length) {
+        return accumulate(a, b, offset, length, Threading.NONE);
+    }
+
+    @Override
+    public Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length,
+            Threading threading) {
         if (!TensorLayouts.supportsCpuRowMajorKernel(a)
                 || !TensorLayouts.supportsCpuRowMajorKernel(b)) {
             return Either.Left(OpSupport.Unsupported);
@@ -1321,6 +1327,23 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
         Preconditions.checkArgument(a.shape().last() == b.shape().last());
         Preconditions.checkArgument(b.shape().first() == 1 || a.shape().first() == b.shape().first());
         Preconditions.checkArgument(offset >= 0 && length >= 0 && offset + length <= a.shape().last());
+        if (a.dType() == DType.F32 && threading == Threading.PROVIDER
+                && (long) a.shape().first() * length > 32_768
+                && providerPool.getParallelism() > 1) {
+            int rows = a.shape().first();
+            int rowsPerChunk = Math.max(1, 32_768 / length);
+            int chunks = (rows + rowsPerChunk - 1) / rowsPerChunk;
+            ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[chunks];
+            boolean broadcast = b.shape().first() == 1;
+            for (int chunk = 0; chunk < chunks; chunk++) {
+                int start = chunk * rowsPerChunk;
+                int count = Math.min(rowsPerChunk, rows - start);
+                tasks[chunk] = providerPool.submit(() -> accumulateF32Rows(a, b, start, count,
+                        broadcast, offset, length));
+            }
+            for (ForkJoinTask<?> task : tasks) task.join();
+            return Either.Right(null);
+        }
         boolean broadcast = b.shape().first() == 1;
         for (int row = 0; row < a.shape().first(); row++) {
             int sourceRow = broadcast ? 0 : row;
@@ -1335,6 +1358,13 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
             }
         }
         return Either.Right(null);
+    }
+
+    private void accumulateF32Rows(TensorRef target, TensorRef source, int rowStart, int rowCount,
+            boolean broadcast, int offset, int length) {
+        for (int row = rowStart; row < rowStart + rowCount; row++) {
+            accumulateF32(target, source, row, broadcast ? 0 : row, offset, length);
+        }
     }
 
     private void accumulateF32(TensorRef target, TensorRef source, int targetRow, int sourceRow,
@@ -3108,10 +3138,44 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
 
     @Override
     public Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length) {
+        return scale(factor, target, offset, length, Threading.NONE);
+    }
+
+    @Override
+    public Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length,
+            Threading threading) {
         if (!TensorLayouts.supportsCpuRowMajorKernel(target)) {
             return Either.Left(OpSupport.Unsupported);
         }
         Preconditions.checkArgument(offset >= 0 && length >= 0 && offset + length <= target.shape().last());
+        if (target.dType() == DType.F32 && threading == Threading.PROVIDER
+                && (long) target.shape().first() * length > 32_768
+                && providerPool.getParallelism() > 1) {
+            int rows = target.shape().first();
+            if (rows == 1) {
+                int chunks = (length + 32_768 - 1) / 32_768;
+                ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[chunks];
+                for (int chunk = 0; chunk < chunks; chunk++) {
+                    int start = chunk * length / chunks;
+                    int end = (chunk + 1) * length / chunks;
+                    tasks[chunk] = providerPool.submit(() -> scaleF32(factor, target, 0,
+                            offset + start, end - start, 1));
+                }
+                for (ForkJoinTask<?> task : tasks) task.join();
+            } else {
+                int rowsPerChunk = Math.max(1, 32_768 / length);
+                int chunks = (rows + rowsPerChunk - 1) / rowsPerChunk;
+                ForkJoinTask<?>[] tasks = new ForkJoinTask<?>[chunks];
+                for (int chunk = 0; chunk < chunks; chunk++) {
+                    int start = chunk * rowsPerChunk;
+                    int count = Math.min(rowsPerChunk, rows - start);
+                    tasks[chunk] = providerPool.submit(() -> scaleF32(factor, target, start,
+                            offset, length, count));
+                }
+                for (ForkJoinTask<?> task : tasks) task.join();
+            }
+            return Either.Right(null);
+        }
         if (target.dType() == DType.F32) {
             scaleF32(factor, target, offset, length);
             return Either.Right(null);
@@ -3154,10 +3218,14 @@ class PanamaOps implements TensorOps, CompositeOpsProvider {
     }
 
     private void scaleF32(float factor, TensorRef target, int offset, int length) {
+        scaleF32(factor, target, 0, offset, length, target.shape().first());
+    }
+
+    private void scaleF32(float factor, TensorRef target, int rowStart, int offset, int length, int rowCount) {
         Tensor tensor = target.underlying();
         FloatVector scale = FloatVector.broadcast(F32_SPECIES, factor);
         int end = offset + length;
-        for (int row = 0; row < target.shape().first(); row++) {
+        for (int row = rowStart; row < rowStart + rowCount; row++) {
             int column = offset;
             int upperBound = offset + F32_SPECIES.loopBound(length);
             for (; column < upperBound; column += F32_SPECIES.length()) {

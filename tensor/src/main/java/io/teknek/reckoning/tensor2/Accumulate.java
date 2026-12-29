@@ -5,6 +5,7 @@ public class Accumulate {
     private TensorRef destination;
     private int offset;
     private int length;
+    private Threading threading = Threading.PROVIDER;
 
     public Accumulate(TensorRef source) {
         this.source = source;
@@ -21,8 +22,14 @@ public class Accumulate {
         return this;
     }
 
+    public Accumulate threading(Threading threading) {
+        this.threading = java.util.Objects.requireNonNull(threading, "threading");
+        return this;
+    }
+
     public TensorRef getSource() { return source; }
     public TensorRef getDestination() { return destination; }
     public int getOffset() { return offset; }
     public int getLength() { return length; }
+    public Threading getThreading() { return threading; }
 }

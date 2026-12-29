@@ -5,6 +5,7 @@ public class Scale {
     private TensorRef target;
     private int offset;
     private int length;
+    private Threading threading = Threading.PROVIDER;
 
     public Scale(float factor) {
         this.factor = factor;
@@ -18,6 +19,11 @@ public class Scale {
     public Scale offsetAndLength(int offset, int length) {
         this.offset = offset;
         this.length = length;
+        return this;
+    }
+
+    public Scale threading(Threading threading) {
+        this.threading = java.util.Objects.requireNonNull(threading, "threading");
         return this;
     }
 
@@ -36,4 +42,6 @@ public class Scale {
     public int getLength() {
         return length;
     }
+
+    public Threading getThreading() { return threading; }
 }

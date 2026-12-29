@@ -64,9 +64,14 @@ public interface TensorOps {
           return Either.Left(OpSupport.Unsupported);
      }
 
-     default Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length) {
-          return Either.Left(OpSupport.Unsupported);
-     }
+      default Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length) {
+           return Either.Left(OpSupport.Unsupported);
+      }
+
+      default Either<OpSupport, Void> accumulate(TensorRef a, TensorRef b, int offset, int length,
+              Threading threading) {
+           return accumulate(a, b, offset, length);
+      }
 
      Either<OpSupport, Void> multiplyAccumulate(TensorRef a, TensorRef b, int offset, int length);
 
@@ -142,7 +147,12 @@ public interface TensorOps {
       }
 
 
-      Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length);
+       Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length);
+
+       default Either<OpSupport, Void> scale(float factor, TensorRef target, int offset, int length,
+               Threading threading) {
+            return scale(factor, target, offset, length);
+       }
 
       /** Multiplies every element of a contiguous 2D tensor by one scalar. */
       default Either<OpSupport, Void> multiplyAll(float factor, TensorRef target) {
